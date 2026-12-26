@@ -4967,6 +4967,7 @@ function buildCore(host: CoreHost, given: CoreOptions, newSession: () => void, s
 			result: nativeMirror.todoResult,
 			view: viewNotice,
 			urlOf: ref => [...state.plan.tasks, ...state.named].find(t => (t.ticket ?? t.ref) === ref)?.url,
+			answer: nativeMirror.answer,
 			listRefusal: nativeMirror.listRefusal,
 			listed: nativeMirror.listed,
 			async remind(ctx, todos) {

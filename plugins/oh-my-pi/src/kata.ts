@@ -30,11 +30,21 @@ import { effortEnabled, selectedBackend, watchBackend } from "./backend-setting"
 import { promptReplay } from "./prompt-replay";
 import { guardedCall, nativeChange } from "./todo-call";
 import * as bus from "./worker-bus";
+import type { ExternalTasks } from "../core/native-mirror";
 import type { DelegateOutcome } from "../core/delegate-record";
 
 const BACKEND_ID = "kata";
 // The first omp that asks a todo backend's `apply`; an older one never refuses the lead's todo calls (see `oldNotice`).
 const OMP_MINIMUM = "19.3.0";
+// The first omp that takes a todo backend's corrected list (`phases`). This is a sentinel, not a release: until that omp exists every real
+// version is below it, so `import` keeps the safe `refuse` fallback. Release-time step: replace it with the exact version of the omp release
+// that ships OMP PR 3 (from its release notes), then confirm the below/above adapter tests and the docs.
+const OMP_CORRECTED_LISTS = "999.0.0";
+// The externalTasks setting as a policy: the registry validates it, and a value it cannot read stays the safe `refuse`.
+const externalTasksOf = (value: boolean | string): ExternalTasks => {
+	const text = typeof value === "string" ? value.trim().toLowerCase() : "";
+	return text === "refuse" || text === "ignore" || text === "import" ? text : "refuse";
+};
 const TODO = TODO_WORDING.tool;
 
 // How a finished task job or lifecycle status ends its delegate; a status not listed is still running.
@@ -111,8 +121,10 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 			// omp gives no answer when it takes an aside (it keeps a queued one through Esc, but drops one it cannot queue, which rejects the send): a request counts as delivered once the aside is on the session branch (see `before_agent_start`).
 			return { spawn: spawnEvents, deliver: (text: string, done: (committed: boolean) => void) => asides.deliver(() => pi.sendUserMessage(text, { deliverAs: "aside", attribution: "agent" }), text, done) };
 		},
-	}, { settings, pluginVersion: PLUGIN_VERSION, prefetch: true,
-		mirror: true, wording: NATIVE_WORDING, delegateHost: { observes: true } });
+	}, {
+		settings, pluginVersion: PLUGIN_VERSION, prefetch: true,
+		mirror: true, wording: NATIVE_WORDING, delegateHost: { observes: true }
+	});
 	const taskCalls = new Map<string, TaskCall>();
 	const awaiting = new Map<string, Unreported>();
 	let callsLead: string | undefined;
@@ -232,8 +244,18 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 		async apply(change: any, ctx: any) {
 			const bound = captureContext(ctx);
 			await enter(ctx);
-			const reason = await core.todo.listRefusal(bound, change.previous, change.next, { op: change.op });
-			if (reason) return { block: true, reason };
+			const version = pi.pi?.VERSION;
+			// The capability guard fails closed: an omp that reports no version may ignore `phases`, so it counts as unsupported here.
+			const corrected = typeof version === "string" && meetsMinimum(version, OMP_CORRECTED_LISTS);
+			const policy = externalTasksOf(settings.value("externalTasks"));
+			let answer = await core.todo.answer(bound, change.previous, change.next, { op: change.op, externalTasks: policy });
+			// An omp before the corrected-list release ignores `phases`: when a correction would be needed, refuse instead, and say so once.
+			if (answer.phases && !answer.reason && policy === "import" && !corrected) {
+				correctedNotice(ctx, version);
+				answer = await core.todo.answer(bound, change.previous, change.next, { op: change.op, externalTasks: "refuse" });
+			}
+			if (answer.reason) return { block: true, reason: answer.reason };
+			if (answer.phases) return { phases: answer.phases };
 		},
 	});
 
@@ -258,6 +280,17 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 		if (!id || oldFor === id) return;
 		oldFor = id;
 		ctx.ui?.notify?.(`Kata cannot refuse your todo calls: omp ${version} does not ask the todo backend before it commits a call, and the plugin needs omp ${OMP_MINIMUM} or later. The list is still mirrored into Kata. Update omp.`, "warning");
+	}
+	let correctedFor: string | undefined;
+	// A corrected list needs the corrected-list release; an older or unknown omp ignores `phases`, so a needed import is refused instead. Told once per session.
+	function correctedNotice(ctx: any, version: string | undefined) {
+		if (!main(ctx)) return;
+		const id = sessionId(ctx);
+		if (!id || correctedFor === id) return;
+		correctedFor = id;
+		ctx.ui?.notify?.(typeof version !== "string"
+			? `Kata cannot add the tasks your list leaves out: omp does not report its version, so the plugin cannot tell whether it takes a todo backend's corrected list. They are still refused. Update omp.`
+			: `Kata cannot add the tasks your list leaves out: omp ${version} is below ${OMP_CORRECTED_LISTS} and ignores a todo backend's corrected list. They are still refused. Update omp.`, "warning");
 	}
 	function offWatcher(next: string) { backendNow = next; if (seen) offNotice(seen, next); }
 	// Only a main session shows the off-notice; sub-agent instances never watch.

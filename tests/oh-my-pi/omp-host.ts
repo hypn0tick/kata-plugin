@@ -69,8 +69,8 @@ export interface OmpHostOptions extends Omit<FakeHostOptions, "exec"> {
   afterEvent?: () => void;
   /** omp's queue never makes a tool result wait for `replace`; lists collapse newest-wins while one runs. By default the harness's `call`, `batch`, `edit` and `backend` return once the queue is drained, so a test reads Kata right after; with `queuedReplace` they return at once and `settled()` awaits the queue, except that `init` still waits for the queue (it returns the plan parent, which the backend's `replace` makes) unless it is held. `holdReplace()` pauses the queue either way. */
   queuedReplace?: boolean;
-  /** The version `pi.pi.VERSION` reports. Default: the first omp that asks `apply`. */
-  ompVersion?: string;
+  /** The version `pi.pi.VERSION` reports; `null` leaves it out (an omp that reports none). Default: the first omp that asks `apply`. */
+  ompVersion?: string | null;
   /** omp's `task.enableEffort` setting: true or false as omp reports it; omitted: the registry has no answer; "throws": reading it fails. */
   enableEffort?: boolean | "throws";
   /** The tools `pi.getAllTools()` lists (name, parameters). Default: the host has no `getAllTools`. */
@@ -126,9 +126,9 @@ function loadAdapter(options: OmpHostOptions, makeManager?: (entries: any[]) => 
   };
   // omp's pi.exec ignores the env option; the separate runtime port is the path that can carry it.
   const exec = (file: string, args: string[], { env: _env, ...opts }: any) => host.api.exec(file, args, opts);
-  ompKata({ ...host.api, registerCommand: (name: string, value: any) => commands.set(name, value), registerTranscriptPresenter: (presenter: (block: any) => unknown) => { presenters.push(presenter); return () => { presenters.splice(presenters.indexOf(presenter), 1); }; }, ...options.tools && { getAllTools: () => options.tools }, ...extra, exec, pi: { settings, VERSION: options.ompVersion ?? "19.3.0" }, events: { on: bus.on }, ...options.sendUserMessage && { sendUserMessage: options.sendUserMessage }, ...options.sendMessage && { sendMessage: options.sendMessage } }, runtime);
   const event = host.event;
   host.event = async (...args: Parameters<typeof event>) => { const result = await event(...args); await Promise.all(detached.splice(0)); return result; };
+  ompKata({ ...host.api, registerCommand: (name: string, value: any) => commands.set(name, value), registerTranscriptPresenter: (presenter: (block: any) => unknown) => { presenters.push(presenter); return () => { presenters.splice(presenters.indexOf(presenter), 1); }; }, ...options.tools && { getAllTools: () => options.tools }, ...extra, exec, pi: { settings, ...options.ompVersion === null ? {} : { VERSION: options.ompVersion ?? "19.8.0" } }, events: { on: bus.on }, ...options.sendUserMessage && { sendUserMessage: options.sendUserMessage }, ...options.sendMessage && { sendMessage: options.sendMessage } }, runtime);
   return { host, bus, commands, presenters, settings };
 }
 
@@ -151,7 +151,8 @@ export function rawOmpHost(sid: string, options: Omit<OmpHostOptions, "sid">) {
     return { getSessionId: () => current, getLeafId: () => leaf, getBranch: () => branch, getEntries: () => entries, getHeader: () => header, getSessionFile: () => undefined };
   }, { appendEntry });
   const event = async (name: string) => { try { await app.event(name); } finally { clearTranscriptEnv(); } };
-  return { app, event, replace: (phases: any[]) => app.todoBackend.replace(phases, app.ctx), switchTo: (next: string, forkOf?: string) => { current = next; header = forkOf ? { parentSession: forkOf } : {}; },
+  return {
+    app, event, replace: (phases: any[]) => app.todoBackend.replace(phases, app.ctx), switchTo: (next: string, forkOf?: string) => { current = next; header = forkOf ? { parentSession: forkOf } : {}; },
     /** /tree: the same session now answers for another branch and leaf. */
     moveTo: (next: any[], nextLeaf: string | null) => { branch = next; leaf = nextLeaf; },
     /** /tree right after the next saved entry: the move lands between one mirror's save and the next mirror's bind. */
@@ -159,7 +160,8 @@ export function rawOmpHost(sid: string, options: Omit<OmpHostOptions, "sid">) {
     /** Runs `then` right after the next saved entry, as another caller appending to the session would. */
     afterNextAppend: (then: () => void) => { afterAppend = then; },
     /** /tree to an earlier entry: the branch is the entries up to it; the entries after it stay in `app.entries`. */
-    moveToEntry: (id: string) => { branch = entries.slice(0, entries.findIndex((e: any) => e.id === id) + 1); leaf = id; } };
+    moveToEntry: (id: string) => { branch = entries.slice(0, entries.findIndex((e: any) => e.id === id) + 1); leaf = id; }
+  };
 }
 
 /** The project the v2 fixture creates its issues in. */
@@ -239,12 +241,12 @@ export function ompHost(options: OmpHostOptions) {
    * selected backend has `apply`. `{ block: true, reason }` refuses the call, a throw fails it as stale, and an accepted call that commits is sent
    * through `replace` like any other commit.
    */
-  async function askBackend(context: any, op: string | undefined, previous: TodoPhase[], next: TodoPhase[]): Promise<{ asked: boolean; refusal?: string; failure?: string }> {
+  async function askBackend(context: any, op: string | undefined, previous: TodoPhase[], next: TodoPhase[]): Promise<{ asked: boolean; refusal?: string; failure?: string; phases?: TodoPhase[] }> {
     const backend = host.todoBackend;
     if ((context.agent?.kind ?? "main") !== "main" || !started || settings.backend !== backend?.id || typeof backend.apply !== "function" || !op || op === "view") return { asked: false };
     try {
       const answer = await backend.apply({ op, previous: clonePhases(previous), next: clonePhases(next) }, context);
-      return answer?.block ? { asked: true, refusal: lineOf(typeof answer.reason === "string" ? answer.reason : "") } : { asked: true };
+      return answer?.block ? { asked: true, refusal: lineOf(typeof answer.reason === "string" ? answer.reason : "") } : { asked: true, phases: Array.isArray(answer?.phases) ? answer.phases : undefined };
     } catch (error) { return { asked: true, failure: lineOf(String((error as Error)?.message ?? error)) }; }
   }
   // The tool's execution and what follows it: the backend's ask, the commit, then `replace` after the list is saved and `tool_result`. A refused or uncommitted call fails with the list unchanged, then omp resends its current list.
@@ -257,7 +259,7 @@ export function ompHost(options: OmpHostOptions) {
     let result = outcome.result;
     if (outcome.committed) {
       const at = manager.getSessionId();
-      const { asked, refusal, failure } = await askBackend(context, result.details.op, previous, outcome.committed);
+      const { asked, refusal, failure, phases } = await askBackend(context, result.details.op, previous, outcome.committed);
       // The call can be aborted while `apply` still runs: the test's hook says so by returning true.
       const aborted = (await app.beforeCommit?.()) === true;
       // A failed call shows the session's list as it stands: `previous`, unless the list changed while the backend decided (omp's todo.ts returns the current list).
@@ -283,7 +285,7 @@ export function ompHost(options: OmpHostOptions) {
       } else if (asked && JSON.stringify(listOf(context)) !== JSON.stringify(previous)) {
         result = fail(`The todo list changed while todo backend "${id}" decided; nothing was saved.`);
         sent = undefined; void sync(context);
-      } else { lists.set(listKey(context), outcome.committed); void sync(context); }
+      } else { lists.set(listKey(context), phases ?? outcome.committed); void sync(context); }
     }
     // A `tool_result` handler that returns `{ content }` replaces the result's content, as omp lets it.
     const patched = await fire("tool_result", { type: "tool_result", toolName: "todo", toolCallId: callId, input: params, content: result.content, details: result.details, isError: !!result.isError }, context);
@@ -325,7 +327,8 @@ export function ompHost(options: OmpHostOptions) {
     return ref;
   }
 
-  const app = { discardResults: false, beforeCommit: undefined as (() => unknown) | undefined, ctx, get sid() { return manager.getSessionId(); }, entries: host.entries, calls: host.calls, notices: host.notices, widgets: host.widgets,
+  const app = {
+    discardResults: false, beforeCommit: undefined as (() => unknown) | undefined, ctx, get sid() { return manager.getSessionId(); }, entries: host.entries, calls: host.calls, notices: host.notices, widgets: host.widgets,
     commands,
     /** omp's answer for a transcript block: the first presenter that returns something other than `undefined`. */
     present: (block: unknown) => { for (const presenter of presenters) { const answer = presenter(block); if (answer !== undefined) return answer; } return undefined; },

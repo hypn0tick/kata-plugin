@@ -40,7 +40,7 @@ export interface Setting {
 	path?: true;
 	// What is wrong with a text value, as the rest of a warning; the value is used as it is.
 	check?(value: string): string | undefined;
-	// Extra on-words of a switch.
+	// Extra on-words of a switch; for a text setting, the values it accepts (case-insensitive), an unreadable one reading as the first.
 	accepts?: readonly string[];
 	// Kata reads the variable too: a host that keeps it in an option also exports it to Kata.
 	kataReads?: true;
@@ -110,6 +110,7 @@ export const SETTINGS: readonly Setting[] = [
 		claude: { option: "sessionInbox", vars: ["KATA_CLAUDE_SESSION_INBOX"], order: "either-off", reason: EITHER_OFF },
 		omp: { option: "sessionInbox", vars: ["KATA_OMP_SESSION_INBOX"], order: "variable", reason: STORED_ONLY },
 		pi: { vars: ["KATA_PI_SESSION_INBOX"] } } },
+	{ name: "externalTasks", kind: "text", scope: "host", default: "import", accepts: ["refuse", "ignore", "import"], hosts: { omp: { option: "externalTasks", vars: ["KATA_OMP_EXTERNAL_TASKS"], order: "variable", reason: STORED_ONLY } } },
 	{ name: "refLinks", kind: "switch", scope: "host", default: true, hosts: { claude: { option: "refLinks", vars: ["KATA_CLAUDE_REF_LINKS"], order: "either-off", reason: EITHER_OFF } } },
 	{ name: "workflowItems", kind: "switch", scope: "host", default: true, hosts: { claude: { option: "workflowItems", vars: ["KATA_CLAUDE_WORKFLOW_ITEMS"], order: "either-off", reason: EITHER_OFF } } },
 	{ name: "contract", kind: "switch", scope: "host", default: true, hosts: {
@@ -176,6 +177,14 @@ export function readSetting(setting: Setting, host: HostId, from: { options?: Re
 			// Under `variable`, a variable that is set decides even when blank: that is how a launch clears a stored value.
 			const text = entry.raw.trim();
 			if (text || order === "variable") candidates.push({ source: entry.source, value: expanded(text), name: entry.name, of: entry.of });
+		}
+	}
+	// A text setting with accepted values is never skipped: an unreadable one reads as the first accepted value, the safe one, and is warned about.
+	if (setting.kind === "text" && setting.accepts?.length) {
+		for (const candidate of candidates) {
+			const at = setting.accepts.findIndex(accepted => accepted.toLowerCase() === String(candidate.value).trim().toLowerCase());
+			if (at < 0) { warnings.push(`${candidate.name} ${shown(candidate.value)} is not one of ${setting.accepts.join(", ")}; treated as ${setting.accepts[0]}`); candidate.value = setting.accepts[0]!; }
+			else candidate.value = setting.accepts[at]!;
 		}
 	}
 	const winner = order === "either-off" ? candidates.find(c => c.value === false) ?? candidates[0] : candidates[0];

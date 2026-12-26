@@ -13,7 +13,7 @@ import type { KataShell } from "./shell";
 import type { ShellRoute } from "./shell-route";
 import type { GuardCall } from "./ref-guard";
 import type { Status } from "./status";
-import type { InterruptedUpdate, NativePhase, NativeRename } from "./native-mirror";
+import type { ExternalTasks, InterruptedUpdate, NativeAnswer, NativePhase, NativeRename } from "./native-mirror";
 import type { TicketCompletion } from "./autocomplete";
 import type { Ledger } from "./session-ledger";
 
@@ -213,6 +213,8 @@ export interface TodoApi {
 	urlOf(ref: string): string | undefined;
 	// The text that refuses a change of the host's list that Kata's rules forbid, or undefined: for a lead and for a delegate (see `createNativeMirror`).
 	listRefusal(ctx: HostContext, previous: NativePhase[], next: NativePhase[], options?: { op?: string; after?: Promise<unknown>; within?: Job }): Promise<string | undefined>;
+	// What a change of the host's list answers: the text that refuses it and/or a list to commit instead (see `createNativeMirror`).
+	answer(ctx: HostContext, previous: NativePhase[], next: NativePhase[], options?: { op?: string; after?: Promise<unknown>; within?: Job; externalTasks?: ExternalTasks }): Promise<NativeAnswer>;
 	// The list the host last held for this session, as the core mirrors it, and the open tasks of its Kata plan.
 	listed(ctx: HostContext, after?: Promise<unknown>): Promise<{ list: NativePhase[]; plan: string[] } | undefined>;
 	// The hidden message for a native host's stop-time reminder: the Kata refs of the open items it names, from the plan as read from Kata now (a read that fails or runs out restores the plan error and uses the plan as last read).

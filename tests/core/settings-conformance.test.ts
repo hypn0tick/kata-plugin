@@ -62,7 +62,8 @@ const RESOLVERS: Record<string, (options: Record<string, unknown> | undefined, v
 	dsh: (options, vars) => settingsOver("dsh", options, vars),
 	hermes: (options, vars) => settingsOver("hermes", options, vars),
 };
-const probe = (setting: ReturnType<typeof settingsOf>[number], host: HostId) => setting.kind === "switch" ? !defaultOf(setting, host) : "probe";
+// A text setting with accepted values is probed with one of them other than its default.
+const probe = (setting: ReturnType<typeof settingsOf>[number], host: HostId) => setting.kind === "switch" ? !defaultOf(setting, host) : setting.accepts?.find(value => value !== defaultOf(setting, host)) ?? "probe";
 for (const [host, resolve] of Object.entries(RESOLVERS) as [HostId, (typeof RESOLVERS)[string]][]) {
 	test(`${host}: the resolver reads every registry setting from the host's own option key and variables`, () => {
 		let checked = 0;

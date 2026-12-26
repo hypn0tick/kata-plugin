@@ -64,6 +64,12 @@
         "default": true,
         "description": "Give the session its own Kata inbox address when KATA_INBOX_USER is unset.",
         "env": "KATA_OMP_SESSION_INBOX"
+      },
+      "externalTasks": {
+        "type": "string",
+        "default": "import",
+        "description": "What a whole-list todo write does with open Kata tasks omp never listed: refuse, ignore, or import the ones in this session's plan or assignment. Tasks omp's list held, and tasks another session holds, are still refused.",
+        "env": "KATA_OMP_EXTERNAL_TASKS"
       }
     }
   },

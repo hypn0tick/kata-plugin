@@ -55,7 +55,7 @@ test("stored settings are read through the function and environment values are r
 });
 
 test("loader ignores malformed results and errors", async () => {
-  for (const result of [null, "invalid", []]) { setPluginSettings(() => result); expect(await loadPluginSettings(cwd, () => {})).toEqual({}); }
+  for (const result of [null, "invalid", []]) { setPluginSettings(() => result); expect(await loadPluginSettings(cwd, () => { })).toEqual({}); }
   setPluginSettings(() => { throw new Error("unavailable"); });
   const reported: unknown[] = [];
   expect(await loadPluginSettings(cwd, error => reported.push(error))).toEqual({});
@@ -99,7 +99,7 @@ test("contractSource is a plugin setting the contract and /kata status follow, a
   setPluginSettings(() => ({ contractSource: "stored-contract.md" }));
   const section = async (sid: string) => {
     const app = ompHost({ cwd, run: args => run(args), sid });
-    app.ctx.ui.setStatus = () => {};
+    app.ctx.ui.setStatus = () => { };
     await app.event("session_start");
     await app.contractReady;
     const prompt = (await app.event("before_agent_start", { systemPrompt: ["base"] })).systemPrompt.join("\n");
@@ -137,4 +137,22 @@ test("contractSource resolves as variable, then setting, then nothing", () => {
   expect(resolveSettings({ contractSource: "stored.md" }, { KATA_CONTRACT_SOURCE: "env.md" }).env("KATA_CONTRACT_SOURCE")).toBe("env.md");
   expect(resolveSettings({}, {}).env("KATA_CONTRACT_SOURCE")).toBeUndefined();
   expect(resolveSettings({ contractSource: 7 }, {}).env("KATA_CONTRACT_SOURCE")).toBeUndefined();
+});
+
+test("externalTasks resolves from KATA_OMP_EXTERNAL_TASKS, then the stored option, then import", () => {
+  expect(resolveSettings({}, {}).value("externalTasks")).toBe("import");
+  expect(resolveSettings({ externalTasks: "ignore" }, {}).value("externalTasks")).toBe("ignore");
+  expect(resolveSettings({ externalTasks: " IGNORE " }, {}).value("externalTasks")).toBe("ignore");
+  expect(resolveSettings({ externalTasks: "ignore" }, { KATA_OMP_EXTERNAL_TASKS: "refuse" }).value("externalTasks")).toBe("refuse");
+});
+
+test("an unreadable externalTasks value warns and reads as refuse, from the stored option or the variable", () => {
+  const stored = resolveSettings({ externalTasks: "bogus" }, {});
+  expect(stored.value("externalTasks")).toBe("refuse");
+  expect(stored.report().warnings.join("\n")).toContain('externalTasks "bogus" is not one of refuse, ignore, import; treated as refuse');
+  const variable = resolveSettings({}, { KATA_OMP_EXTERNAL_TASKS: "maybe" });
+  expect(variable.value("externalTasks")).toBe("refuse");
+  expect(variable.report().warnings.join("\n")).toContain('KATA_OMP_EXTERNAL_TASKS "maybe" is not one of refuse, ignore, import; treated as refuse');
+  // A blank variable still decides over the stored value, and reads as refuse too.
+  expect(resolveSettings({ externalTasks: "ignore" }, { KATA_OMP_EXTERNAL_TASKS: "" }).value("externalTasks")).toBe("refuse");
 });

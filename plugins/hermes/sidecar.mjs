@@ -2653,6 +2653,7 @@ var SETTINGS = [
     omp: { option: "sessionInbox", vars: ["KATA_OMP_SESSION_INBOX"], order: "variable", reason: STORED_ONLY },
     pi: { vars: ["KATA_PI_SESSION_INBOX"] }
   } },
+  { name: "externalTasks", kind: "text", scope: "host", default: "import", accepts: ["refuse", "ignore", "import"], hosts: { omp: { option: "externalTasks", vars: ["KATA_OMP_EXTERNAL_TASKS"], order: "variable", reason: STORED_ONLY } } },
   { name: "refLinks", kind: "switch", scope: "host", default: true, hosts: { claude: { option: "refLinks", vars: ["KATA_CLAUDE_REF_LINKS"], order: "either-off", reason: EITHER_OFF } } },
   { name: "workflowItems", kind: "switch", scope: "host", default: true, hosts: { claude: { option: "workflowItems", vars: ["KATA_CLAUDE_WORKFLOW_ITEMS"], order: "either-off", reason: EITHER_OFF } } },
   { name: "contract", kind: "switch", scope: "host", default: true, hosts: {
@@ -2728,6 +2729,16 @@ function readSetting(setting, host, from) {
       const text = entry.raw.trim();
       if (text || order === "variable")
         candidates.push({ source: entry.source, value: expanded(text), name: entry.name, of: entry.of });
+    }
+  }
+  if (setting.kind === "text" && setting.accepts?.length) {
+    for (const candidate of candidates) {
+      const at = setting.accepts.findIndex((accepted) => accepted.toLowerCase() === String(candidate.value).trim().toLowerCase());
+      if (at < 0) {
+        warnings.push(`${candidate.name} ${shown(candidate.value)} is not one of ${setting.accepts.join(", ")}; treated as ${setting.accepts[0]}`);
+        candidate.value = setting.accepts[0];
+      } else
+        candidate.value = setting.accepts[at];
     }
   }
   const winner = order === "either-off" ? candidates.find((c) => c.value === false) ?? candidates[0] : candidates[0];
@@ -11928,7 +11939,7 @@ function createNativeMirror(e) {
     if (interrupted)
       (interrupted.refs ??= {})[title] = ref;
   }
-  async function followedRefusal(job, ops, previous, next, assigned) {
+  async function followedRefusal(job, ops, previous, next, assigned, imports) {
     const followed = await followRefs(job, [...nativeItems(previous), ...nativeItems(next)].map((item) => item.content)).catch((error) => {
       debug(error);
       return nothingFollowed();
@@ -11945,7 +11956,7 @@ function createNativeMirror(e) {
     const problem = ops.includes("init") ? listProblem(before, next) : undefined;
     if (problem)
       return problem;
-    const refusal = await refusalOf(job, ops, before, next, listedTasks(refs), assigned);
+    const refusal = await refusalOf(job, ops, before, next, listedTasks(refs), assigned, imports);
     const moved = !ops.includes("done") ? [] : targetsOf("done", previous, next).flatMap((content) => {
       const away = followed.away.get(content);
       return away?.open ? [movedDoneLine(content, away.ref, e.noTest(job))] : [];
@@ -12565,7 +12576,30 @@ function createNativeMirror(e) {
     await load(e.perEventProcess ? job : kata.fresh(job), state.plan.workspace);
     return !!state.plan.parent || state.named.length > 0;
   }
-  async function todoRefusal(job, op, aim, tasks, assigned) {
+  function inScope(task, assigned) {
+    if (assigned && (sameRef(task.ref, assigned) || task.ticket && sameRef(task.ticket, assigned)))
+      return true;
+    const parent = state.plan.parent;
+    if (!parent)
+      return false;
+    return task.ticket ? sameRef(task.ticket, parent) : true;
+  }
+  function withImported(next, tasks) {
+    const phases = next.map((p) => ({ ...p, tasks: p.tasks.map((t) => ({ ...t })) }));
+    const has = (content) => phases.some((p) => p.tasks.some((t) => t.content === content));
+    const active = () => phases.some((p) => p.tasks.some((t) => t.status === "in_progress"));
+    for (const task of tasks) {
+      if (has(task.content))
+        continue;
+      const own = phases.find((p) => p.name === task.phase);
+      if (!own && !phases.length)
+        phases.push({ name: "Tasks", tasks: [] });
+      const phase = own ?? phases[phases.length - 1];
+      phase.tasks.push({ content: task.content, status: task.status === "in_progress" && !active() ? "in_progress" : "pending" });
+    }
+    return phases;
+  }
+  async function todoRefusal(job, op, aim, tasks, assigned, imports) {
     const cwd = state.plan.workspace;
     const held = (t) => heldRefusalLine(t, wording);
     const open = tasks.filter((t) => OPEN.has(t.status));
@@ -12584,8 +12618,11 @@ function createNativeMirror(e) {
       const inList = free.filter((t) => was.has(t.content)), notInList = free.filter((t) => !was.has(t.content));
       if (inList.length)
         lines.push(listLeavesOutLine(listed(inList), advice.dropFirst));
-      if (notInList.length)
+      const policy = imports?.policy ?? "refuse";
+      if (policy === "refuse" && notInList.length)
         lines.push(listLeavesOutUnlistedLine(listed(notInList), advice.appendFirst));
+      if (policy === "import")
+        imports.tasks.push(...notInList.filter((t) => inScope(t, assigned)));
       if (isLeadCall(job))
         lines.push(...open.filter((t) => was.has(t.content) && !kept.has(t.content) && !t.owner && !waitsOnPr(t) && spokenFor(t)).map(keeps));
       return lines.join(`
@@ -12681,29 +12718,33 @@ function createNativeMirror(e) {
     const titles = close.length ? close : gone;
     return titles.length ? retitledDoneLine(fresh.content, titles.slice(0, 3), listName) : newItemDoneLine(fresh.content, listName);
   }
-  async function refusalOf(job, ops, previous, next, tasks, assigned) {
+  async function refusalOf(job, ops, previous, next, tasks, assigned, imports) {
     const contents = (phases) => new Set(nativeItems(phases).map((item) => item.content));
     for (const op of ops) {
-      const refusal = await todoRefusal(job, op, op === "init" ? { init: { kept: contents(next), was: contents(previous) } } : { contents: targetsOf(op, previous, next) }, tasks, assigned);
+      const refusal = await todoRefusal(job, op, op === "init" ? { init: { kept: contents(next), was: contents(previous) } } : { contents: targetsOf(op, previous, next) }, tasks, assigned, op === "init" ? imports : undefined);
       if (refusal)
         return refusal;
     }
   }
-  function listRefusal(ctx, previous, next, { op, after, within } = {}) {
+  function answer(ctx, previous, next, { op, after, within, externalTasks = "refuse" } = {}) {
+    const imports = { policy: externalTasks, tasks: [] };
+    let done = false;
+    const corrected = () => imports.tasks.length ? withImported(next, imports.tasks) : undefined;
+    const reply = (reason) => reason ? { reason } : done && corrected() ? { phases: corrected() } : {};
     const problem = op === undefined ? listProblem(previous, next) : undefined;
     const later = problem !== undefined && state.native.refs.size > 0;
     if (problem && !later)
-      return Promise.resolve(problem);
+      return Promise.resolve({ reason: problem });
     const ops = (op === undefined ? opsOf(previous, next) : [op]).filter((name) => CHECKED_OPS.has(name));
     if (!ops.length && !(op !== undefined && main(ctx)))
-      return Promise.resolve(undefined);
+      return Promise.resolve({});
     let asked = false;
     const followedAsk = async (job, assigned) => {
-      const refusal = await followedRefusal(job, ops, previous, next, assigned);
+      const refusal = await followedRefusal(job, ops, previous, next, assigned, imports);
       asked = true;
       return refusal;
     };
-    const answer = (text) => asked ? text : problem ?? text;
+    const settled = (text) => asked ? text : problem ?? text;
     if (!main(ctx)) {
       return bounded((async () => {
         await after?.catch(debug);
@@ -12714,10 +12755,11 @@ function createNativeMirror(e) {
           await readItems(job, nativeItems(next).map((item) => item.content), ctx.cwd);
           const refusal = await loadFresh(job) ? await followedAsk(job, delegates.assignment(ctx)?.ref) : undefined;
           if (op === "init" && !refusal)
-            startPlan(nativeItems(next));
+            startPlan(nativeItems(corrected() ?? next));
+          done = true;
           return refusal;
         }, within ?? { ctx });
-      })(), LIMITS.todoGuardMs).then(answer);
+      })(), LIMITS.todoGuardMs).then((text) => reply(settled(text)));
     }
     memory().callDone = ops.includes("done") ? new Set(targetsOf("done", previous, next)) : new Set;
     let answered = false;
@@ -12749,19 +12791,21 @@ function createNativeMirror(e) {
       const said = [refusal, ...missing].filter(Boolean).join(`
 `) || undefined;
       if (op === "init" && !said) {
-        startPlan(nativeItems(next));
+        startPlan(nativeItems(corrected() ?? next));
         if (persist(job))
           ownSnapshotLanded(ctx);
       }
+      done = true;
       return said;
     }, within ?? { ctx }).finally(() => {
       answered = true;
     }), LIMITS.todoApplyMs).then((text) => {
       if (!answered)
         applyStalledAt = now();
-      return answer(text);
+      return reply(settled(text));
     });
   }
+  const listRefusal = (ctx, previous, next, options) => answer(ctx, previous, next, options).then((found) => found.reason);
   function listed(ctx, after) {
     return bounded((async () => {
       await after?.catch(debug);
@@ -12874,6 +12918,7 @@ function createNativeMirror(e) {
     mirror,
     mirrorFailed,
     todoResult,
+    answer,
     listRefusal,
     listed,
     listedTasks,
@@ -19457,6 +19502,7 @@ ${planText}` : planText;
       result: nativeMirror.todoResult,
       view: viewNotice,
       urlOf: (ref) => [...state.plan.tasks, ...state.named].find((t) => (t.ticket ?? t.ref) === ref)?.url,
+      answer: nativeMirror.answer,
       listRefusal: nativeMirror.listRefusal,
       listed: nativeMirror.listed,
       async remind(ctx, todos) {

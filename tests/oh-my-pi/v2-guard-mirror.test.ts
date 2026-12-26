@@ -265,6 +265,8 @@ test("/todo ref makes the issue the plan parent before the first init, whose tas
 });
 
 test("after /todo ref an init that leaves out the parent's open child is refused", async () => {
+  // The refusal path: import, the default, would correct the list instead (see omp-external-tasks.test.ts).
+  process.env.KATA_OMP_EXTERNAL_TASKS = "refuse";
   const parent = refOf(await issue("Explicit parent"));
   const existing = refOf(await planTask("Existing work", parent));
   const app = host(); await app.event("session_start");
@@ -275,6 +277,7 @@ test("after /todo ref an init that leaves out the parent's open child is refused
   expect(app.list()).toEqual([]);
   expect((await issueOf(existing)).status).toBe("open");
   expect(await titles(parent)).toEqual([(await issueOf(existing)).title]);
+  delete process.env.KATA_OMP_EXTERNAL_TASKS;
 });
 
 test("with todo.backend native the plugin neither asks `apply` nor mirrors and says so once; switching back mirrors the current list", async () => {
@@ -449,6 +452,8 @@ test("an init with an empty list is refused while tasks are open, and closes not
 });
 
 test("after /todo ref the init refusal for a child omp never listed advises append then drop, and following it works end to end", async () => {
+  // The refusal path: import, the default, would correct the list instead (see omp-external-tasks.test.ts).
+  process.env.KATA_OMP_EXTERNAL_TASKS = "refuse";
   const parent = refOf(await issue("Explicit parent"));
   const existing = refOf(await planTask("Existing work", parent));
   const existingTitle = (await issueOf(existing)).title;
@@ -469,6 +474,7 @@ test("after /todo ref the init refusal for a child omp never listed advises appe
   expect(await issueOf(existing)).toMatchObject({ status: "closed", closed_reason: "wontfix" });
   expect(await titles(parent)).toEqual([existingTitle, "Fresh one"].sort());
   expect((await issueOf(await childRef(parent, "Fresh one"))).status).toBe("open");
+  delete process.env.KATA_OMP_EXTERNAL_TASKS;
 });
 
 test("a task moved to another phase in omp is still refused by done on that phase while its issue is open", async () => {
@@ -632,6 +638,8 @@ test("/todo takeover with todo.backend native is not handled by the plugin", asy
 });
 
 for (const binding of bindings) test(`an init with no op and only items, sent while omp's list is empty, is refused when it leaves out an open task from ${binding}`, async () => {
+  // The refusal path: import, the default, would correct the list instead (see omp-external-tasks.test.ts).
+  process.env.KATA_OMP_EXTERNAL_TASKS = "refuse";
   const parent = refOf(await issue("Explicit parent"));
   const existing = refOf(await planTask("Existing work", parent));
   const app = await startUnder(parent, binding);
@@ -641,6 +649,7 @@ for (const binding of bindings) test(`an init with no op and only items, sent wh
   expect(app.list()).toEqual([]);
   expect((await issueOf(existing)).status).toBe("open");
   expect(await titles(parent)).toEqual([(await issueOf(existing)).title]);
+  delete process.env.KATA_OMP_EXTERNAL_TASKS;
 });
 
 test("after every task is removed, leaving empty phases, a call with only items and no op is not an init for `apply`", async () => {

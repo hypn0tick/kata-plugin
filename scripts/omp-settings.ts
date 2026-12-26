@@ -16,6 +16,7 @@ const DESCRIPTIONS: Record<string, string> = {
 	delegateEffort: "lo, med or hi gives each task spawn that works a plan item or ticket and sets no effort that effort; it acts only while omp's task.enableEffort setting is on. off (or anything else) leaves effort to omp.",
 	sessionInbox: "Give the session its own Kata inbox address when KATA_INBOX_USER is unset.",
 	contractSource: "A file whose text replaces the Kata contract the plugin injects. A relative path is read from the session folder and must stay inside it. Empty: Kata's built-in contract.",
+	externalTasks: "What a whole-list todo write does with open Kata tasks omp never listed: refuse, ignore, or import the ones in this session's plan or assignment. Tasks omp's list held, and tasks another session holds, are still refused.",
 	refGuard: "block refuses a write, edit or git commit that puts a Kata ref the session works into the repository; off lets it through.",
 };
 

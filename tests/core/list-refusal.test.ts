@@ -716,3 +716,86 @@ test("a todo result still waiting when another session is bound leaves that sess
   await mirrored;
   expect((await core.todo.result(next, named, { applies: true })).notice).toContain("closed");
 });
+
+const contents = (phases: NativePhase[] | undefined) => (phases ?? []).flatMap(phase => phase.tasks.map(task => task.content));
+// A plan task under `parent` (its phase set, as the mirror writes one), by title; returns its ref.
+const planChild = async (parent: string, name: string): Promise<string> => {
+  const made = await kata(["create", name, "--parent", parent, "--meta", "todo.phase=Tasks", "--force-new", "--json"]);
+  return `${PROJECT}#${made.issue.short_id}`;
+};
+
+test("import adds a plan child the list leaves out, where refuse still refuses it", async () => {
+  const { core, ctx } = session();
+  const a = title("Parse"), extra = title("Extra");
+  const previous = list({ [a]: "pending" });
+  await core.todo.mirror(ctx, previous);
+  await planChild(core.todo.reminder(ctx)!.parent!, extra);
+  const next = list({ [a]: "pending" });
+  const refused = await core.todo.answer(ctx, previous, next, { externalTasks: "refuse" });
+  expect(refused.reason).toContain("never in your list");
+  expect(refused.phases).toBeUndefined();
+  const imported = await core.todo.answer(ctx, previous, next, { externalTasks: "import" });
+  expect(imported.reason).toBeUndefined();
+  expect(contents(imported.phases)).toContain(extra);
+});
+
+test("ignore gives neither a reason nor phases for an unlisted task, and still refuses one the list held", async () => {
+  const { core, ctx } = session();
+  const [a, b] = [title("Parse"), title("Docs")];
+  const previous = list({ [a]: "pending", [b]: "pending" });
+  await core.todo.mirror(ctx, previous);
+  const extra = title("Extra");
+  await planChild(core.todo.reminder(ctx)!.parent!, extra);
+  const ignored = await core.todo.answer(ctx, previous, list({ [a]: "pending" }), { externalTasks: "ignore" });
+  expect(ignored.reason).toContain(`The new list leaves out tasks that are still open in Kata:\n- "${b}"`);
+  expect(ignored.reason).not.toContain(extra);
+  expect(ignored.phases).toBeUndefined();
+});
+
+test("import still refuses a task omp's previous list held", async () => {
+  const { core, ctx } = session();
+  const [a, b] = [title("Parse"), title("Docs")];
+  const previous = list({ [a]: "pending", [b]: "pending" });
+  await core.todo.mirror(ctx, previous);
+  const answer = await core.todo.answer(ctx, previous, list({ [a]: "pending" }), { externalTasks: "import" });
+  expect(answer.reason).toContain("still open in Kata");
+  expect(answer.phases).toBeUndefined();
+});
+
+test("import still refuses a task another session holds", async () => {
+  const a = session(), b = session();
+  const task = title("Held");
+  await a.core.todo.mirror(a.ctx, list({ [task]: "pending" }));
+  const parent = a.core.todo.reminder(a.ctx)!.parent!;
+  await b.core.todo.apply(b.ctx, "init", { ref: parent, items: [task] });
+  await b.core.todo.mirror(b.ctx, list({ [task]: "pending" }));
+  await a.core.todo.apply(a.ctx, "start", { task });
+  const answer = await b.core.todo.answer(b.ctx, list({ [task]: "pending" }), list({}), { externalTasks: "import" });
+  expect(answer.reason).toContain("another session");
+  expect(answer.phases).toBeUndefined();
+});
+
+test("an imported in_progress task does not make a second active task", async () => {
+  const { core, ctx } = session();
+  const a = title("Active"), extra = title("External");
+  const previous = list({ [a]: "in_progress" });
+  await core.todo.mirror(ctx, previous);
+  const ref = await planChild(core.todo.reminder(ctx)!.parent!, extra);
+  await kata(["meta", "set", ref, "todo.status", "in_progress", "--json"]);
+  const imported = await core.todo.answer(ctx, previous, list({ [a]: "in_progress" }), { externalTasks: "import" });
+  const tasks = imported.phases!.flatMap(phase => phase.tasks);
+  expect(tasks.find(task => task.content === extra)!.status).toBe("pending");
+  expect(tasks.filter(task => task.status === "in_progress")).toHaveLength(1);
+});
+
+test("import leaves a followed ticket's item alone", async () => {
+  const { core, ctx } = session();
+  const a = title("Parse");
+  const ticket = `${PROJECT}#${(await kata(["create", title("Ticket"), "--force-new", "--json"])).issue.short_id}`;
+  const item = `${ticket}: work it`;
+  const previous = list({ [a]: "pending", [item]: "pending" });
+  await core.todo.mirror(ctx, previous);
+  const answer = await core.todo.answer(ctx, previous, list({ [a]: "pending" }), { externalTasks: "import" });
+  expect(answer.reason).toBeUndefined();
+  expect(contents(answer.phases)).not.toContain(item);
+});

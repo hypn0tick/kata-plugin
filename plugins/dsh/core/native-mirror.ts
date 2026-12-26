@@ -23,6 +23,13 @@ export type NativeStatus = "pending" | "in_progress" | "completed" | "abandoned"
 // `unnamed`: the host's list names no phase for these items, so `name` is only a placeholder and says nothing of the phase Kata holds.
 export type NativePhase = { name: string; unnamed?: true; tasks: { content: string; status: NativeStatus }[] };
 export type NativeItem = { phase: string; unnamed?: true; content: string; status: NativeStatus };
+// What a whole-list write does with open Kata tasks the host never listed: refuse the write, leave them alone, or import the ones scoped to
+// this session into the list the host commits.
+export type ExternalTasks = "refuse" | "ignore" | "import";
+/** What one list change may answer: the text that refuses it, a list to commit instead, or neither. */
+export type NativeAnswer = { reason?: string; phases?: NativePhase[] };
+// The unlisted tasks an import collects while the change is checked.
+type Imports = { policy: ExternalTasks; tasks: Task[] };
 // A host whose items have ids of their own (Hermes's todo_list) reports an item whose title changed under the same id: the mirror renames
 // its issue instead of closing it and opening another. No `to`: the id went to another item, and `from` is forgotten, its issue never closed for it.
 export type NativeRename = { from: string; to?: string };
@@ -825,7 +832,7 @@ export function createNativeMirror(e: NativeMirrorEngine) {
 
 	// The refusal of a list change, with each step read as the issue its title stands for: a title the list takes up from Kata is that step, one
 	// listed beside the earlier title is refused, and a moved step still open is not ticked.
-	async function followedRefusal(job: Job, ops: readonly string[], previous: NativePhase[], next: NativePhase[], assigned?: string): Promise<string | undefined> {
+	async function followedRefusal(job: Job, ops: readonly string[], previous: NativePhase[], next: NativePhase[], assigned?: string, imports?: Imports): Promise<string | undefined> {
 		const followed = await followRefs(job, [...nativeItems(previous), ...nativeItems(next)].map(item => item.content)).catch(error => { debug(error); return nothingFollowed(); });
 		const listed = new Set(nativeItems(next).map(item => item.content));
 		const { adopted, twins } = takenUp(followed, listed);
@@ -835,7 +842,7 @@ export function createNativeMirror(e: NativeMirrorEngine) {
 		// The new-item rule, asked again of the list under the titles it took up.
 		const problem = ops.includes("init") ? listProblem(before, next) : undefined;
 		if (problem) return problem;
-		const refusal = await refusalOf(job, ops, before, next, listedTasks(refs), assigned);
+		const refusal = await refusalOf(job, ops, before, next, listedTasks(refs), assigned, imports);
 		const moved = !ops.includes("done") ? [] : targetsOf("done", previous, next).flatMap(content => {
 			const away = followed.away.get(content);
 			return away?.open ? [movedDoneLine(content, away.ref, e.noTest(job))] : [];
@@ -1394,10 +1401,37 @@ export function createNativeMirror(e: NativeMirrorEngine) {
 		return !!state.plan.parent || state.named.length > 0;
 	}
 
-	// The text that refuses a todo call Kata's rules forbid, or undefined, read from the plan `loadFresh` loaded. `listRefusal` asks it for
-	// the lead and for a delegate, so the wording cannot drift.
+	// This session's to reconcile: a plan child, or its own or a delegate's assignment.
+	function inScope(task: Task, assigned: string | undefined): boolean {
+		if (assigned && (sameRef(task.ref, assigned) || (task.ticket && sameRef(task.ticket, assigned)))) return true;
+		const parent = state.plan.parent;
+		if (!parent) return false;
+		return task.ticket ? sameRef(task.ticket, parent) : true;
+	}
+
+	// `next` with these Kata tasks added, for a host that takes a corrected list: a task goes to its phase when the list has one, else the
+	// last phase, else a new "Tasks"; a content the list already has is skipped. omp allows one task in progress, so an imported
+	// `in_progress` stays so only when nothing else is, and every other status becomes pending (omp has no `blocked`, and a task omp never
+	// had has nothing to close).
+	function withImported(next: NativePhase[], tasks: readonly Task[]): NativePhase[] {
+		const phases = next.map(p => ({ ...p, tasks: p.tasks.map(t => ({ ...t })) }));
+		const has = (content: string) => phases.some(p => p.tasks.some(t => t.content === content));
+		const active = () => phases.some(p => p.tasks.some(t => t.status === "in_progress"));
+		for (const task of tasks) {
+			if (has(task.content)) continue;
+			const own = phases.find(p => p.name === task.phase);
+			if (!own && !phases.length) phases.push({ name: "Tasks", tasks: [] });
+			const phase = own ?? phases[phases.length - 1]!;
+			phase.tasks.push({ content: task.content, status: task.status === "in_progress" && !active() ? "in_progress" : "pending" });
+		}
+		return phases;
+	}
+
+	// The text that refuses a todo call Kata's rules forbid, or undefined, read from the plan `loadFresh` loaded. `answer` asks it for
+	// the lead and for a delegate, so the wording cannot drift. `imports` changes only an init, a whole-list write: what to do with open
+	// Kata tasks the new list leaves out though the host never listed them.
 	// `assigned`: the ticket a delegate was assigned (the caller is a delegate), whose last item needs the ticket closed first.
-	async function todoRefusal(job: Job, op: string, aim: Aim, tasks: readonly Task[], assigned?: string): Promise<string | undefined> {
+	async function todoRefusal(job: Job, op: string, aim: Aim, tasks: readonly Task[], assigned?: string, imports?: Imports): Promise<string | undefined> {
 		const cwd = state.plan.workspace;
 		const held = (t: Task) => heldRefusalLine(t, wording);
 		const open = tasks.filter(t => OPEN.has(t.status));
@@ -1418,7 +1452,9 @@ export function createNativeMirror(e: NativeMirrorEngine) {
 			const listed = (tasks: Task[]) => tasks.map(t => `- "${t.content}" (${t.ref})`).join("\n");
 			const inList = free.filter(t => was.has(t.content)), notInList = free.filter(t => !was.has(t.content));
 			if (inList.length) lines.push(listLeavesOutLine(listed(inList), advice.dropFirst));
-			if (notInList.length) lines.push(listLeavesOutUnlistedLine(listed(notInList), advice.appendFirst));
+			const policy = imports?.policy ?? "refuse";
+			if (policy === "refuse" && notInList.length) lines.push(listLeavesOutUnlistedLine(listed(notInList), advice.appendFirst));
+			if (policy === "import") imports!.tasks.push(...notInList.filter(t => inScope(t, assigned)));
 			if (isLeadCall(job)) lines.push(...open.filter(t => was.has(t.content) && !kept.has(t.content) && !t.owner && !waitsOnPr(t) && spokenFor(t)).map(keeps));
 			return lines.join("\n") || undefined;
 		}
@@ -1502,37 +1538,42 @@ export function createNativeMirror(e: NativeMirrorEngine) {
 		return titles.length ? retitledDoneLine(fresh.content, titles.slice(0, 3), listName) : newItemDoneLine(fresh.content, listName);
 	}
 
-	async function refusalOf(job: Job, ops: readonly string[], previous: NativePhase[], next: NativePhase[], tasks: readonly Task[], assigned?: string): Promise<string | undefined> {
+	async function refusalOf(job: Job, ops: readonly string[], previous: NativePhase[], next: NativePhase[], tasks: readonly Task[], assigned?: string, imports?: Imports): Promise<string | undefined> {
 		const contents = (phases: NativePhase[]) => new Set(nativeItems(phases).map(item => item.content));
 		for (const op of ops) {
-			const refusal = await todoRefusal(job, op, op === "init" ? { init: { kept: contents(next), was: contents(previous) } } : { contents: targetsOf(op, previous, next) }, tasks, assigned);
+			const refusal = await todoRefusal(job, op, op === "init" ? { init: { kept: contents(next), was: contents(previous) } } : { contents: targetsOf(op, previous, next) }, tasks, assigned, op === "init" ? imports : undefined);
 			if (refusal) return refusal;
 		}
 	}
 
-	// The one entry for a list change the host's tool cannot carry out in Kata's terms: the text that refuses it, or undefined to let it run. `previous` and `next`
+	// The one entry for a list change the host's tool cannot carry out in Kata's terms: the text that refuses it and/or a list to commit instead. `previous` and `next`
 	// are the host's list before and after the change. The list is checked against Kata read fresh; Kata not answering, a plan Kata has no parent for, and a
 	// delegate with no assignment let it through, except what the two lists alone refuse (without `op`: a title twice, a new item sent finished). Never rejects.
 	// `op`: the one op the change is, when the host's tool names it (omp's `todo`): that op alone is checked, and the title and new-item rules are left to the tool.
 	// Without it the ops are the ones the two lists differ by (`opsOf`). A lead's change is checked as `LIMITS.todoApplyMs` allows, after the host's earlier list is mirrored
 	// (the host asks before it commits, and Kata may still lack it; that pass is not stamped, so a newer list wins). A delegate's, as `LIMITS.todoGuardMs` allows, after `after`
 	// (the delegate's queued work on the plan); the ticket it was assigned must be closed before its last item is done.
-	// `within`: the job of a batch the caller runs in (`todo.batch`).
-	function listRefusal(ctx: HostContext, previous: NativePhase[], next: NativePhase[], { op, after, within }: { op?: string; after?: Promise<unknown>; within?: Job } = {}): Promise<string | undefined> {
+	// `within`: the job of a batch the caller runs in (`todo.batch`). `externalTasks`: omp's setting for what an init does with open Kata
+	// tasks its new list leaves out though omp never listed them. A check cut off by its time limit imports nothing.
+	function answer(ctx: HostContext, previous: NativePhase[], next: NativePhase[], { op, after, within, externalTasks = "refuse" }: { op?: string; after?: Promise<unknown>; within?: Job; externalTasks?: ExternalTasks } = {}): Promise<NativeAnswer> {
+		const imports: Imports = { policy: externalTasks, tasks: [] };
+		let done = false;
+		const corrected = () => imports.tasks.length ? withImported(next, imports.tasks) : undefined;
+		const reply = (reason: string | undefined): NativeAnswer => reason ? { reason } : done && corrected() ? { phases: corrected() } : {};
 		const problem = op === undefined ? listProblem(previous, next) : undefined;
 		// With listed issues known, a "new" finished item may be a step's title as Kata has it now: asked again once that is read (`followedRefusal`),
 		// and answered as it stands when that is not done (no plan read, an unassigned delegate, a wait that ran out).
 		const later = problem !== undefined && state.native.refs.size > 0;
-		if (problem && !later) return Promise.resolve(problem);
+		if (problem && !later) return Promise.resolve({ reason: problem });
 		const ops = (op === undefined ? opsOf(previous, next) : [op]).filter(name => CHECKED_OPS.has(name));
-		if (!ops.length && !(op !== undefined && main(ctx))) return Promise.resolve(undefined);
+		if (!ops.length && !(op !== undefined && main(ctx))) return Promise.resolve({});
 		let asked = false;
 		const followedAsk = async (job: Job, assigned?: string) => {
-			const refusal = await followedRefusal(job, ops, previous, next, assigned);
+			const refusal = await followedRefusal(job, ops, previous, next, assigned, imports);
 			asked = true;
 			return refusal;
 		};
-		const answer = (text: string | undefined) => asked ? text : problem ?? text;
+		const settled = (text: string | undefined) => asked ? text : problem ?? text;
 		if (!main(ctx)) {
 			return bounded((async () => {
 				await after?.catch(debug);
@@ -1541,10 +1582,11 @@ export function createNativeMirror(e: NativeMirrorEngine) {
 					await enterPlan(job, ctx, { replay: false });
 					await readItems(job, nativeItems(next).map(item => item.content), ctx.cwd);
 					const refusal = await loadFresh(job) ? await followedAsk(job, delegates.assignment(ctx)?.ref) : undefined;
-					if (op === "init" && !refusal) startPlan(nativeItems(next));
+					if (op === "init" && !refusal) startPlan(nativeItems(corrected() ?? next));
+					done = true;
 					return refusal;
 				}, within ?? { ctx });
-			})(), LIMITS.todoGuardMs).then(answer);
+			})(), LIMITS.todoGuardMs).then(text => reply(settled(text)));
 		}
 		memory().callDone = ops.includes("done") ? new Set(targetsOf("done", previous, next)) : new Set();
 		let answered = false;
@@ -1577,12 +1619,17 @@ export function createNativeMirror(e: NativeMirrorEngine) {
 			const said = [refusal, ...missing].filter(Boolean).join("\n") || undefined;
 			// An `init` the host is let to commit starts a new plan: the mirror of its list reads it so, also after a restart.
 			if (op === "init" && !said) {
-				startPlan(nativeItems(next));
+				startPlan(nativeItems(corrected() ?? next));
 				if (persist(job)) ownSnapshotLanded(ctx);
 			}
+			done = true;
 			return said;
-		}, within ?? { ctx }).finally(() => { answered = true; }), LIMITS.todoApplyMs).then(text => { if (!answered) applyStalledAt = now(); return answer(text); });
+		}, within ?? { ctx }).finally(() => { answered = true; }), LIMITS.todoApplyMs).then(text => { if (!answered) applyStalledAt = now(); return reply(settled(text)); });
 	}
+
+	// The text alone, for the call sites that only refuse.
+	const listRefusal = (ctx: HostContext, previous: NativePhase[], next: NativePhase[], options?: { op?: string; after?: Promise<unknown>; within?: Job }): Promise<string | undefined> =>
+		answer(ctx, previous, next, options).then(found => found.reason);
 
 	// The list the session's host last held, as this core mirrors it, and the open tasks of its Kata plan: for a host whose tool call names the change
 	// without the list (omp's `todo` of a delegate), the lists `listRefusal` takes are made from them. Waits for `after`, within `LIMITS.todoGuardMs`;
@@ -1670,7 +1717,7 @@ export function createNativeMirror(e: NativeMirrorEngine) {
 	return {
 		// What a snapshot keeps for a host that mirrors no list.
 		pastOf: (snapshot: Snapshot | undefined) => ({ ...nativeMemory(undefined), past: nativeMemory(snapshot?.native).past }),
-		moved, made, renameRefs, recovery, sending, mirror, mirrorFailed, todoResult, listRefusal, listed, listedTasks, flagCompleted, parkOnPr, nativeFromBranch,
+		moved, made, renameRefs, recovery, sending, mirror, mirrorFailed, todoResult, answer, listRefusal, listed, listedTasks, flagCompleted, parkOnPr, nativeFromBranch,
 		// The session's mirror memory as a bind finds it: read again from the branch's snapshot, with every entry of the session counted as read.
 		resume(ctx: HostContext, snapshot: Snapshot | undefined, branch: readonly any[]) { seenIds.clear(); state.native = loadNative(ctx, snapshot, branch); },
 		forget: (session: string) => lists.forget(session),
