@@ -29,6 +29,9 @@ const DAEMON_START_TIMEOUT = 60_000;
 type KataResult = { stdout: string; stderr: string; code: any; killed: boolean; signal?: string };
 
 /** Short ids no issue can have: the longest short id is the whole ULID, which starts with 0-7, and Kata matches a short id exactly. */
+// A real issue's short id may be made of letters alone, which the ref guard reads as an ordinary word: a test that writes a ref bare writes
+// such an id as `#id`, so that the random id does not decide whether it counts.
+export const bareRef = (ref: string): string => ref.includes("#") || /\d/.test(ref) ? ref : `#${ref}`;
 export const MISSING_ID = "z".repeat(26), OTHER_MISSING_ID = "y".repeat(26);
 
 // Why a call failed: a call Node killed (over its time or output limit) can end with empty stderr, so the signal and the kill are named too.

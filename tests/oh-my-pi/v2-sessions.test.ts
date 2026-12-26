@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { eventually, finishes, holdKata, later, shortened } from "../support/kata-fixture";
+import { bareRef, eventually, finishes, holdKata, later, shortened } from "../support/kata-fixture";
 import { LIMITS } from "../../plugins/oh-my-pi/core/limits";
 import { missingExecutable, siblingThrottle } from "../support/kata-errors";
 import { v2Fixture } from "./v2-fixture";
@@ -404,7 +404,7 @@ test("omp keeps the refs a shell claim named across /tree and qualifies a bare c
   const write = (content: string) => app.event("tool_call", { toolName: "write", input: { path: `${cwd}/claimed.ts`, content } });
   // The unexecuted claim is recorded; a bare id is recorded with the project it resolves in.
   await app.event("tool_result", { toolName: "bash", input: { command: `kata claim ${short} && echo claimed` }, isError: false, details: { exitCode: 0 } });
-  expect(await write(`// ${short} on its own`)).toMatchObject({ block: true });
+  expect(await write(`// ${bareRef(short)} on its own`)).toMatchObject({ block: true });
   await eventually(async () => !!(await write(`// ${ref}`))?.block, true);
   await app.event("session_tree");
   expect(await write(`// ${ref}`)).toMatchObject({ block: true });
@@ -427,7 +427,7 @@ test("a claimed bare id is known at once, though Kata is slow to resolve it, and
   slow = true;
   try {
     expect(await finishes(app.event("tool_result", { toolName: "bash", input: { command: `kata claim ${short} && echo claimed` }, isError: false, details: { exitCode: 0 } }), 1000)).toBe(true);
-    expect(await app.event("tool_call", { toolName: "write", input: { path: `${cwd}/slow.ts`, content: `// ${short}` } })).toMatchObject({ block: true });
+    expect(await app.event("tool_call", { toolName: "write", input: { path: `${cwd}/slow.ts`, content: `// ${bareRef(short)}` } })).toMatchObject({ block: true });
   } finally { held.release(); }
 });
 

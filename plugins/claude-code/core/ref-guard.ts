@@ -208,11 +208,12 @@ export interface RefGuardCall {
 }
 
 // The known refs `body` names: a qualified ref of a known project (`README.md#tasks` and a hashline tag look the same but name none),
-// or a known short id on its own (the `namedTasks` boundary), bare or as `#<id>`.
+// or a known short id as `#<id>` or on its own (the `namedTasks` boundary). On its own it counts only with a digit: letters alone, such as
+// `byte`, are an ordinary word.
 function refsIn(body: string, projects: ReadonlySet<string>, shortIds: readonly string[]): string[] {
 	const found = qualifiedRefs(body, projects);
 	// An all-digit `#1234` is GitHub's.
-	for (const id of shortIds) if (wholeRef(id).test(body) || !/^\d+$/.test(id) && hashRef(id).test(body)) found.push(id);
+	for (const id of shortIds) if (/\d/.test(id) && wholeRef(id).test(body) || !/^\d+$/.test(id) && hashRef(id).test(body)) found.push(id);
 	return found;
 }
 

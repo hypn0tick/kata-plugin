@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { claudeKata, PROJECT } from "./claude-fixture";
-import { eventually, MESSAGE } from "../support/kata-fixture";
+import { bareRef, eventually, MESSAGE } from "../support/kata-fixture";
 import { kataMcp } from "../support/mcp-fixture";
 
 // Kata's MCP tools seen by the Claude Code mod, with a real `kata mcp serve` supplying the results.
@@ -104,7 +104,7 @@ test("an MCP create of the lead teaches its issue: a commit message naming the n
   const made = await mcp.call("create", { title: "Created through MCP", idempotency_key: `claude-mcp-create-${Date.now()}` });
   expect(made.isError, JSON.stringify(made)).toBeFalsy();
   const id = made.structuredContent.issue.ref as string;
-  const commit = (ref: string) => h.fire("tool.call", { tool: "Bash", tool_use_id: crypto.randomUUID(), command: `git commit -m "fix ${ref}"` }, () => ({ result: "ok" }));
+  const commit = (ref: string) => h.fire("tool.call", { tool: "Bash", tool_use_id: crypto.randomUUID(), command: `git commit -m "fix ${bareRef(ref)}"` }, () => ({ result: "ok" }));
   expect((await commit(id)).deny).toBeUndefined();
   await call(h, "mcp__kata__kata_create", { title: "Created through MCP", idempotency_key: "k" }, { result: made.structuredContent });
   expect((await commit(id)).deny).toContain(id);

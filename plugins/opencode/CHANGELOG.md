@@ -26,6 +26,7 @@ All notable changes to `@dangerboi/kata-opencode` are listed here. The format fo
 
 #### Plans
 
+- The ref guard no longer refuses an ordinary word that happens to be an issue's short id (`byte`): a bare id of letters alone does not count, `<project>#byte` and `#byte` still do.
 - A piped `kata claim` of an issue the session already claimed no longer hides the line that says the plan keeps its parent.
 
 #### Delegates

@@ -538,3 +538,13 @@ test("a deeply nested command checks in linear time", async () => {
   // length in characters) reads 1.65 to 1.77 there against 1.09 to 1.20 for the real code, and heavier rescans read about 2.
   expect(await nonLinear(shapes.map(([name, make, size]): [string, () => Promise<number>] => [name, () => growth(n => check("bash", { command: make(n) }), Math.round(size / 5))]))).toEqual([]);
 }, 60_000);
+
+test("a known short id of letters alone is an ordinary word; it needs its project or a #", async () => {
+  const known = async () => new Set(["demo#byte", "demo#h8y7"]);
+  const written = (content: string) => ask({ tool: "write", input: { path: "src/a.ts", content }, known, locate, read, message: read });
+  expect(await written("one byte per pixel")).toEqual([]);
+  expect(await written("see demo#byte")).toEqual(["demo#byte"]);
+  expect(await written("see #byte")).toEqual(["byte"]);
+  expect(await written("see h8y7")).toEqual(["h8y7"]);
+});
+

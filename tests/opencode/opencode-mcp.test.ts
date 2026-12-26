@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { kataMcp } from "../support/mcp-fixture";
 import { openCodeKata, todos, test } from "./opencode-fixture";
+import { bareRef } from "../support/kata-fixture";
 
 // Kata's MCP tools seen by the OpenCode adapter, with a real `kata mcp serve` supplying the results. OpenCode runs no result observer, so a lead's
 // MCP calls only teach the ref guard, as its shell calls do.
@@ -9,7 +10,7 @@ const { cwd, issue, startLead } = fixture;
 const mcp = kataMcp(fixture);
 
 const mcpTool = (verb: string, result: any) => ({ execute: () => ({ output: result.structuredContent, content: result.content?.length ? result.content : JSON.stringify(result.structuredContent) }) });
-const writes = async (host: any, id: string, ref: string) => (await host.callTool(id, "write", { filePath: `${cwd}/notes.ts`, content: `// ${ref}` }, { execute: () => "ok" })).status;
+const writes = async (host: any, id: string, ref: string) => (await host.callTool(id, "write", { filePath: `${cwd}/notes.ts`, content: `// ${bareRef(ref)}` }, { execute: () => "ok" })).status;
 
 test("an issue the lead looked at through MCP is a ref the guard refuses in the repository, whatever the server's name", async () => {
   for (const tool of ["kata_kata_show", "tracker_kata_show"]) {

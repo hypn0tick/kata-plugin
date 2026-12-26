@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync, utimesSync } from "node:fs";
 import path from "node:path";
-import { notifyHas } from "../support/kata-fixture";
+import { bareRef, notifyHas } from "../support/kata-fixture";
 import { kataWrapper } from "../support/kata-wrapper";
 import { rolloutLine } from "./codex-fixtures";
 import { codexReal, createdRef, E, holdLock, hook } from "./codex-host";
@@ -65,7 +65,7 @@ test("a command that asks Kata nothing is still guarded from the saved plan", { 
   const parent = await s.make("Parent");
   s.run(E.start());
   await s.bash(parent, "claim");
-  const commit = (ref: string) => ({ tool_input: { command: `git commit -m "fix ${ref}"` } });
+  const commit = (ref: string) => ({ tool_input: { command: `git commit -m "fix ${bareRef(ref)}"` } });
   s.kw.forgetCalls();
   expect(s.run(E.bashPre(commit(parent))).stdout).toContain("deny");
   expect(s.run(E.bashPre({ tool_input: { command: 'git commit -m "fix the count"' } })).stdout).toBe("");

@@ -3603,7 +3603,7 @@ function writtenPlaces(call) {
 function refsIn(body, projects, shortIds) {
   const found = qualifiedRefs(body, projects);
   for (const id of shortIds)
-    if (wholeRef(id).test(body) || !/^\d+$/.test(id) && hashRef(id).test(body))
+    if (/\d/.test(id) && wholeRef(id).test(body) || !/^\d+$/.test(id) && hashRef(id).test(body))
       found.push(id);
   return found;
 }
