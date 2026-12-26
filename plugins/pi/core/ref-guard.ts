@@ -196,6 +196,9 @@ export interface RefGuardCall {
 	// The canonical path of a file or folder as the call wrote it, when it lies in the session's workspace; undefined outside it, and for a
 	// file inside a `.git` directory, which is not repository content. `role: "message"`: the path is where a git message is placed, so a `.git` one still counts.
 	locate(file: string, role?: "message"): Promise<string | undefined>;
+	// Those of the files `locate` gave that Git ignores, so are no repository content (a tracked file never is). Asked once a call, with all of
+	// them. Absent, rejecting, or a file it leaves out: the file counts.
+	ignored?(files: string[]): Promise<ReadonlySet<string>>;
 	// A file's current text, by the canonical path `locate` gave; rejects when it cannot be read, which counts as empty.
 	read(file: string): Promise<string>;
 	// A message file's text, as `messageFiles` names it (below `folder`, or starting with `~`): empty unless it is a regular file of at most `LIMITS.messageFileBytes`
@@ -227,16 +230,24 @@ export async function offendingRefs(call: RefGuardCall): Promise<string[]> {
 	const projects = new Set(known.filter(ref => ref.includes("#")).map(ref => projectOf(ref)));
 	for (const project of await call.projects?.() ?? []) projects.add(project);
 	if (!shortIds.length && !projects.size) return [];
-	const found = new Set<string>();
+	const writes: { added: Added; candidates: string[]; located: string[] }[] = [];
 	for (const added of adds) {
 		const candidates = refsIn(added.text, projects, shortIds);
 		if (!candidates.length) continue;
 		const located: string[] = [];
-		if (added.files) {
-			for (const file of added.files.filter(name => !INTERNAL_URL.test(name))) { const place = await call.locate(file, added.role); if (place) located.push(place); }
-			if (!located.length) continue;
-		}
-		const before = [added.old ?? "", ...await Promise.all(located.map(file => call.read(file).catch(() => "")))].join("\n");
+		for (const file of (added.files ?? []).filter(name => !INTERNAL_URL.test(name))) { const place = await call.locate(file, added.role); if (place) located.push(place); }
+		if (!added.files || located.length) writes.push({ added, candidates, located });
+	}
+	// A message counts wherever it lies, and a folder a change reaches into may hold tracked files. Git is asked once for all the others, so
+	// that its time does not grow with their number.
+	const skippable = (added: Added) => added.role !== "message" && !added.below;
+	const asked = writes.flatMap(write => skippable(write.added) ? write.located : []);
+	const ignored = asked.length ? await call.ignored?.(asked).catch(() => undefined) : undefined;
+	const found = new Set<string>();
+	for (const { added, candidates, located } of writes) {
+		const counted = skippable(added) ? located.filter(place => !ignored?.has(place)) : located;
+		if (added.files && !counted.length) continue;
+		const before = [added.old ?? "", ...await Promise.all(counted.map(file => call.read(file).catch(() => "")))].join("\n");
 		const held = new Set(refsIn(before, projects, shortIds));
 		for (const ref of candidates) if (!held.has(ref)) found.add(ref);
 	}

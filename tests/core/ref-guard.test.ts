@@ -538,3 +538,29 @@ test("a deeply nested command checks in linear time", async () => {
   // length in characters) reads 1.65 to 1.77 there against 1.09 to 1.20 for the real code, and heavier rescans read about 2.
   expect(await nonLinear(shapes.map(([name, make, size]): [string, () => Promise<number>] => [name, () => growth(n => check("bash", { command: make(n) }), Math.round(size / 5))]))).toEqual([]);
 }, 60_000);
+
+test("a file Git ignores is not repository content, but a commit message and a folder reached into still count", async () => {
+  const asked: string[] = [];
+  const ignored = async (files: string[]) => { asked.push(...files); return new Set(files.filter(file => file.startsWith("/work/.scratch"))); };
+  const guard = (tool: string, input: unknown, over: Partial<RefGuardCall> = {}) => ask({ tool, input, known: async () => refs, locate, read, message: read, ignored, ...over });
+
+  expect(await guard("write", { path: ".scratch/handoff.md", content: "see demo#ab3d" })).toEqual([]);
+  expect(await guard("write", { path: "src/a.ts", content: "see demo#ab3d" })).toEqual(["demo#ab3d"]);
+  // A message Git reads from an ignored file is still a commit message.
+  files[".scratch/msg.txt"] = "fix demo#ab3d";
+  expect(await guard("bash", { command: "git commit -F .scratch/msg.txt" })).toEqual(["demo#ab3d"]);
+  expect(await guard("bash", { command: `cd .scratch && git commit -m "demo#ab3d"` })).toEqual(["demo#ab3d"]);
+  // An ignored folder may hold tracked files, so a change that reaches into it counts.
+  expect(await guard("ast_edit", { ops: [{ pat: "a", out: "demo#ab3d" }], paths: [".scratch/"] })).toEqual(["demo#ab3d"]);
+  // No answer from Git: as before.
+  expect(await guard("write", { path: ".scratch/x.md", content: "demo#ab3d" }, { ignored: async () => { throw new Error("git timed out"); } })).toEqual(["demo#ab3d"]);
+  // Git is asked once for a whole call, however many files it names, so that its time does not grow with them.
+  let asks = 0;
+  const patch = ["*** Begin Patch", "*** Add File: .scratch/a.md", "+demo#ab3d", "*** Add File: src/b.md", "+demo#k9m2", "*** Add File: .scratch/c.md", "+demo#k9m2", "*** End Patch"].join("\n");
+  expect(await guard("apply_patch", { input: patch }, { ignored: async files => { asks++; return ignored(files); } })).toEqual(["demo#k9m2"]);
+  expect(asks).toBe(1);
+  // Git is asked only about a call that adds a ref.
+  asked.length = 0;
+  expect(await guard("write", { path: ".scratch/plain.md", content: "no ref here" })).toEqual([]);
+  expect(asked).toEqual([]);
+});

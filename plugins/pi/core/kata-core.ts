@@ -375,7 +375,7 @@ function buildCore(host: CoreHost, given: CoreOptions, newSession: () => void, s
 		return { listed, earlier: new Set([...mem.names, ...earlier, ...planned]) };
 	};
 	const shell = kataShell({ basename: file => path.basename(file), executable: options.executable, vars: options.executableVars, names: () => names().earlier });
-	const learning = createRefLearning({ state, touched: () => touched, currentId: () => currentId, platform, shell, records: options.recordRuns, ran, wording, delegates: late,
+	const learning = createRefLearning({ state, touched: () => touched, currentId: () => currentId, platform, exec, shell, records: options.recordRuns, ran, wording, delegates: late,
 		configuredRef, refGuardOn, home, main, bounded, debug, tellLead: (key, line) => tellLead(key, line) });
 	const { knownRefs, workspaceProject, tomlProject, callFolder, shellInvocation, failedResult, replyOutcomes, mcpCalls, learn, refGuard, adviseCall, takeAdvice, actorOf } = learning;
 	// Whether the actor of the call (the one its writes were recorded under) wrote only docs or data, so a test is not the evidence that fits its work, and whether it is a delegate.

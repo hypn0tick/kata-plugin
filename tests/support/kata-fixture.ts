@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { execKata as runFile } from "../../core/node-host";
 import { assertIsolated, TEST_DEFAULTS, throwawayHome } from "./isolation";
 import { SCRUBBED_ENV } from "../../scripts/scrubbed-env";
 import { recordStore, type DelegateStore } from "../../core/delegates";
@@ -333,6 +334,8 @@ export function fakeHost(options: FakeHostOptions) {
   };
   async function execKata(file: string, args: string[], opts: any) {
     if (options.agentsview?.claims(file)) return options.agentsview.run(args, opts);
+    // The ref guard's `git check-ignore` runs for real, and is no Kata call.
+    if (file === "git" && args.includes("check-ignore") && !options.exec) return runFile(file, args, opts);
     calls.push(args);
     try {
       if (options.exec) return await options.exec(file, args, opts);

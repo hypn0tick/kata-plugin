@@ -10,7 +10,7 @@ import { delegateFolderLine, refGuardRefusal, testNotRunLine, workFolderLine, ty
 import { findKataToml, projectOfToml } from "./kata-toml";
 import { asksTtl, mcpBlocks, mcpOutcome, mcpToolCommands, mcpVerb, type McpOutcome } from "./mcp";
 import { outputRefs, textOf } from "./model";
-import type { Platform } from "./platform";
+import type { Exec, Platform } from "./platform";
 import { offendingRefs, writtenPlaces, type GuardCall } from "./ref-guard";
 import { projectOf, qualify, sameRef } from "./refs";
 import { passingRuns } from "./seen";
@@ -26,6 +26,7 @@ interface RefLearningEngine {
 	touched(): ShellMemory;
 	currentId(): string | undefined;
 	platform: Platform;
+	exec: Exec;
 	shell: KataShell;
 	// Whether the passing runs of the lead's shell calls are recorded (see `CoreOptions.recordRuns`).
 	records: boolean;
@@ -52,7 +53,7 @@ export type ToolResult = { shell?: { command: string; cwd?: string; cwdAssumed?:
 export type MoreRefs = () => Promise<Known | undefined> | Known | undefined;
 
 export function createRefLearning(e: RefLearningEngine) {
-	const { state, touched, currentId, platform, shell, wording, main, bounded, debug } = e;
+	const { state, touched, currentId, platform, exec, shell, wording, main, bounded, debug } = e;
 	const path = platform.path, home = e.home;
 	function knownRefs(ctx: HostContext): Set<string> {
 		const refs = new Set<string>();
@@ -252,6 +253,26 @@ export function createRefLearning(e: RefLearningEngine) {
 			if (places.length) e.ran.wrote(actor, places); else e.ran.wroteUnknown(actor);
 		} catch (error) { debug(error); }
 	}
+	// `git check-ignore` leaves out a tracked file and fails outside a repository. It runs once in each file's nearest folder that exists, so
+	// a nested repository or a linked worktree answers for its own files.
+	async function gitIgnores(files: readonly string[]): Promise<Set<string>> {
+		const folders = new Map<string, string[]>();
+		for (const file of new Set(files)) {
+			let folder = path.dirname(file);
+			while (folder !== path.dirname(folder) && !await platform.realpath(folder).then(() => true, () => false)) folder = path.dirname(folder);
+			const names = folders.get(folder);
+			if (names) names.push(file); else folders.set(folder, [file]);
+		}
+		// Names go relative and with `/`, so that Git prints them as given: `-z` needs stdin, which not every host has. A name Git would quote
+		// matches no line, so that file counts.
+		const separator = path.join("a", "b").charAt(1);
+		const answers = await Promise.all([...folders].map(async ([cwd, names]) => {
+			const given = new Map(names.map(file => [path.relative(cwd, file).split(separator).join("/"), file]));
+			const result = await exec("git", ["-c", "core.quotepath=false", "check-ignore", "--", ...given.keys()], { cwd, timeout: LIMITS.gitIgnoreMs }).catch(() => undefined);
+			return result?.code === 0 && !result.killed ? result.stdout.split(/\r?\n/).flatMap(line => given.get(line) ?? []) : [];
+		}));
+		return new Set(answers.flat());
+	}
 	// The text that refuses a call that would put a Kata ref into the repository, or undefined. It never rejects: an error, a slow check or an off switch
 	// (KATA_REF_GUARD=off, 0, false or no) lets the call through. `also`: refs a host knows that this core does not (a delegate on another thread asks its lead).
 	// It also notes the call's work folder, whatever the switch says, so the line is queued before the call runs.
@@ -282,6 +303,7 @@ export function createRefLearning(e: RefLearningEngine) {
 					const base = prefix(root), separator = base.at(-1)!;
 					return role !== "message" && canonical.slice(base.length).split(separator).includes(".git") ? undefined : canonical;
 				},
+				ignored: async files => await bounded(gitIgnores(files), LIMITS.gitIgnoreMs) ?? new Set(),
 				read: file => platform.readFile(file),
 				// A `~` left in the path (`~user/m`, or no home known) is not a path to read from the process's folder.
 				message: async file => { const at = home(file); return at.startsWith("~") ? "" : platform.readRegularFile(at, LIMITS.messageFileBytes); },

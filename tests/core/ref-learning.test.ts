@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createKataCore } from '../../core/kata-core';
-import { nodePlatform } from '../../core/node-host';
+import { LIMITS } from '../../core/limits';
+import { execKata, nodePlatform } from '../../core/node-host';
 import { parentEntry } from '../../core/saved-state';
 import { memoryDelegateStore } from '../support/kata-fixture';
 import { assertIsolated } from '../support/isolation';
@@ -13,7 +15,7 @@ function setup(isMain: (ctx: any) => boolean = () => true, home?: string) {
  const cwd = mkdtempSync(path.join(process.env.KATA_TEST_ROOT!, 'learn-'));
  writeFileSync(path.join(cwd, '.kata.toml'), 'version = 1\n[project]\nname = "demo"\n');
  const kataCalls: { args: string[]; cwd: string }[] = [];
- const core = createKataCore({ platform: home ? { ...nodePlatform, home } : nodePlatform, isMain, appendEntry() {}, delegateStore: memoryDelegateStore(), exec: async (_file, args, opts) => { kataCalls.push({ args, cwd: opts.cwd }); return { code: 1, stdout: '', stderr: 'offline' }; } }, { settings: testSettings() });
+ const core = createKataCore({ platform: home ? { ...nodePlatform, home } : nodePlatform, isMain, appendEntry() {}, delegateStore: memoryDelegateStore(), exec: async (file, args, opts) => { if (file === 'git') return execKata(file, args, opts); kataCalls.push({ args, cwd: opts.cwd }); return { code: 1, stdout: '', stderr: 'offline' }; } }, { settings: testSettings() });
  const ctx = { cwd };
  const call = (command: string) => core.tools.refGuard(ctx, { shell: { command } });
  const result = (command: string, content: string) => core.tools.result(ctx, { shell: { command }, content } as any);
@@ -267,3 +269,54 @@ test('omp bash form: two calls of one verb in a command each learn their own blo
  expect(await h.commit('q7x2')).toContain('q7x2');
  expect(await h.commit('r8y3')).toContain('r8y3');
 });
+
+test('a write into a file Git ignores passes; a tracked or unignored file is still guarded', async () => {
+ const h = setup(); await h.call('kata comment q7x2');
+ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, stdio: 'ignore' });
+ const write = (file: string) => h.core.tools.refGuard(h.ctx, { changes: [{ file: path.join(h.cwd, file), text: 'see q7x2' }] });
+ // Without a repository nothing is ignored.
+ writeFileSync(path.join(h.cwd, '.gitignore'), '.scratch/\n*.log\n');
+ expect(await write('.scratch/note.md')).toContain('q7x2');
+
+ git(h.cwd, 'init', '-q');
+ mkdirSync(path.join(h.cwd, '.scratch')); writeFileSync(path.join(h.cwd, '.scratch/tracked.md'), 'x\n');
+ git(h.cwd, 'add', '-f', '.scratch/tracked.md', '.gitignore'); git(h.cwd, 'commit', '-qm', 'base');
+ expect(await write('.scratch/note.md')).toBeUndefined();
+ expect(await write('.scratch/deeper/new/note.md')).toBeUndefined();
+ expect(await write('run.log')).toBeUndefined();
+ expect(await write('.scratch/tracked.md')).toContain('q7x2');
+ expect(await write('src/a.ts')).toContain('q7x2');
+
+ mkdirSync(path.join(h.cwd, 'pkg')); writeFileSync(path.join(h.cwd, 'pkg/.gitignore'), 'out/\n');
+ expect(await write('pkg/out/a.txt')).toBeUndefined();
+ expect(await write('out/a.txt')).toContain('q7x2');
+
+ // A linked worktree below the workspace answers for its own files.
+ git(h.cwd, 'worktree', 'add', '-q', path.join(h.cwd, 'wt'), '-b', 'wt');
+ expect(await write('wt/.scratch/note.md')).toBeUndefined();
+ expect(await write('wt/src/a.ts')).toContain('q7x2');
+
+ expect(await h.commit('q7x2')).toContain('q7x2');
+});
+
+test('a Git that never answers leaves the files counted', async () => {
+ const cwd = mkdtempSync(path.join(process.env.KATA_TEST_ROOT!, 'learn-'));
+ writeFileSync(path.join(cwd, '.kata.toml'), 'version = 1\n[project]\nname = "demo"\n');
+ const asked = Promise.withResolvers<void>(), timers: { fire: () => void; ms: number }[] = [];
+ let gitCalls = 0;
+ const platform = { ...nodePlatform, setTimer: (fire: () => void, ms: number) => { const timer = { fire, ms }; timers.push(timer); return timer; }, clearTimer: () => {} };
+ const core = createKataCore({ platform, isMain: () => true, appendEntry() {}, delegateStore: memoryDelegateStore(), exec: (file) => {
+  if (file !== 'git') return Promise.resolve({ code: 1, stdout: '', stderr: 'offline' });
+  gitCalls++; asked.resolve(); return new Promise<never>(() => {});
+ } }, { settings: testSettings() });
+ const ctx = { cwd };
+ await core.tools.refGuard(ctx, { shell: { command: 'kata comment q7x2' } });
+ timers.length = 0;
+ const answer = core.tools.refGuard(ctx, { changes: [{ file: path.join(cwd, 'a.md'), text: 'see q7x2' }, { file: path.join(cwd, 'b.md'), text: 'see q7x2' }] });
+ await asked.promise;
+ // Only Git's own limit runs out; the guard's is left standing.
+ for (const timer of timers.filter(timer => timer.ms === LIMITS.gitIgnoreMs)) timer.fire();
+ expect(await answer).toContain('q7x2');
+ expect(gitCalls).toBe(1);
+});
+

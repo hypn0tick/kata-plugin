@@ -90,6 +90,8 @@ export const LIMITS = {
 	// How long an omp todo result asks a Kata known to be down whether it is back.
 	downProbeMs: 3000,
 	gitUserMs: 1000,
+	// All the `git check-ignore` calls of one ref guard check together; below its budget, so a stuck Git leaves the files counted.
+	gitIgnoreMs: 1000,
 	agentHookMs: 3000,
 	// A server still loading its plugins answers `rpc.unavailable`; each wait must outlast that plus the server's own work.
 	tuiCheckMs: 30_000,

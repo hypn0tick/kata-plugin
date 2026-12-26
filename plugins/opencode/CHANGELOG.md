@@ -26,6 +26,7 @@ All notable changes to `@dangerboi/kata-opencode` are listed here. The format fo
 
 #### Plans
 
+- The ref guard no longer refuses a write into a file Git ignores, such as a note in an ignored folder: it is not repository content. A tracked file still counts.
 - A piped `kata claim` of an issue the session already claimed no longer hides the line that says the plan keeps its parent.
 
 #### Delegates

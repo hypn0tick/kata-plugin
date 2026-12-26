@@ -63,6 +63,7 @@ var LIMITS = {
   probeMs: 15000,
   downProbeMs: 3000,
   gitUserMs: 1000,
+  gitIgnoreMs: 1000,
   agentHookMs: 3000,
   tuiCheckMs: 30000,
   tuiStatusMs: 25000,
@@ -3622,22 +3623,31 @@ async function offendingRefs(call) {
     projects.add(project);
   if (!shortIds.length && !projects.size)
     return [];
-  const found = new Set;
+  const writes = [];
   for (const added of adds) {
     const candidates = refsIn(added.text, projects, shortIds);
     if (!candidates.length)
       continue;
     const located = [];
-    if (added.files) {
-      for (const file of added.files.filter((name) => !INTERNAL_URL.test(name))) {
-        const place = await call.locate(file, added.role);
-        if (place)
-          located.push(place);
-      }
-      if (!located.length)
-        continue;
+    for (const file of (added.files ?? []).filter((name) => !INTERNAL_URL.test(name))) {
+      const place = await call.locate(file, added.role);
+      if (place)
+        located.push(place);
     }
-    const before = [added.old ?? "", ...await Promise.all(located.map((file) => call.read(file).catch(() => "")))].join(`
+    if (!added.files || located.length)
+      writes.push({ added, candidates, located });
+  }
+  const skippable = (added) => added.role !== "message" && !added.below;
+  const asked = writes.flatMap((write) => skippable(write.added) ? write.located : []);
+  const ignored = asked.length ? await call.ignored?.(asked).catch(() => {
+    return;
+  }) : undefined;
+  const found = new Set;
+  for (const { added, candidates, located } of writes) {
+    const counted = skippable(added) ? located.filter((place) => !ignored?.has(place)) : located;
+    if (added.files && !counted.length)
+      continue;
+    const before = [added.old ?? "", ...await Promise.all(counted.map((file) => call.read(file).catch(() => "")))].join(`
 `);
     const held = new Set(refsIn(before, projects, shortIds));
     for (const ref of candidates)
@@ -4695,7 +4705,7 @@ function citedTests(shell, call, cwd) {
 
 // core/ref-learning.ts
 function createRefLearning(e) {
-  const { state, touched, currentId, platform, shell, wording, main, bounded, debug } = e;
+  const { state, touched, currentId, platform, exec, shell, wording, main, bounded, debug } = e;
   const path = platform.path, home = e.home;
   function knownRefs(ctx) {
     const refs = new Set;
@@ -4936,6 +4946,28 @@ function createRefLearning(e) {
       debug(error);
     }
   }
+  async function gitIgnores(files) {
+    const folders = new Map;
+    for (const file of new Set(files)) {
+      let folder = path.dirname(file);
+      while (folder !== path.dirname(folder) && !await platform.realpath(folder).then(() => true, () => false))
+        folder = path.dirname(folder);
+      const names = folders.get(folder);
+      if (names)
+        names.push(file);
+      else
+        folders.set(folder, [file]);
+    }
+    const separator = path.join("a", "b").charAt(1);
+    const answers = await Promise.all([...folders].map(async ([cwd, names]) => {
+      const given = new Map(names.map((file) => [path.relative(cwd, file).split(separator).join("/"), file]));
+      const result = await exec("git", ["-c", "core.quotepath=false", "check-ignore", "--", ...given.keys()], { cwd, timeout: LIMITS.gitIgnoreMs }).catch(() => {
+        return;
+      });
+      return result?.code === 0 && !result.killed ? result.stdout.split(/\r?\n/).flatMap((line) => given.get(line) ?? []) : [];
+    }));
+    return new Set(answers.flat());
+  }
   function refGuard(ctx, call, also = () => {
     return;
   }, folders = []) {
@@ -4973,6 +5005,7 @@ function createRefLearning(e) {
           const base = prefix(root), separator = base.at(-1);
           return role !== "message" && canonical.slice(base.length).split(separator).includes(".git") ? undefined : canonical;
         },
+        ignored: async (files) => await bounded(gitIgnores(files), LIMITS.gitIgnoreMs) ?? new Set,
         read: (file) => platform.readFile(file),
         message: async (file) => {
           const at = home(file);
@@ -14204,6 +14237,7 @@ function buildCore(host, given, newSession, signals, ledger, ran, leadCore) {
     touched: () => touched,
     currentId: () => currentId,
     platform,
+    exec,
     shell,
     records: options.recordRuns,
     ran,
