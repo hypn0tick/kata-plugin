@@ -34,6 +34,7 @@
 - An earlier answer of a subagent that Kata refuses for good is no longer tried at every settle, where it could hold back the next report and hand-back: the lead is told, with the answer's first words.
 - A subagent's report whose post failed after Kata had taken it (a timeout, say) is no longer posted a second time after the subagent goes on.
 - A failed subagent that gave no answer has its reason posted also when it had commented on its issue itself.
+- A `Kata task:` line that quotes a title, as the delegation rule asks, no longer makes a second item whose title holds the quotes: it names the item of that title.
 - While a subagent is being started on an item, a `todo_list` write that completes or cancels it is refused; before, a cancel closed it and a ticket item's completion went through. A write that starts it writes nothing to it; a later one does if no subagent took the item.
 
 #### Inbox and attention

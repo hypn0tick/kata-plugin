@@ -37,6 +37,7 @@ All notable changes to `@dangerboi/kata-pi` are listed here. The format follows 
 - An earlier answer of a subagent that could not be posted is now a comment of its own, posted ahead of the next report, also when that run commented for itself or the issue has closed. Before, it was joined to the next report, and lost when that one was not posted.
 - An earlier answer of a subagent that Kata refuses for good is no longer tried at every settle, where it could hold back the next report and hand-back: the lead is told, with the answer's first words.
 - A subagent's report whose post failed after Kata had taken it (a timeout, say) is no longer posted a second time after the subagent goes on.
+- A `Kata task:` line that quotes a title, as the delegation rule asks, no longer makes a second item whose title holds the quotes: it names the item of that title.
 - While a subagent is being started on an item, the lead's `done`, `drop`, `block`, `unblock` and `rm` on it are refused, and `start` changes nothing and says so. Before, they acted on it.
 
 #### Inbox and attention

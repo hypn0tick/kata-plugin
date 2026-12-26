@@ -42,6 +42,7 @@ All notable changes to `@dangerboi/kata-dsh` are listed here. The format follows
 - An earlier answer of a subagent that Kata refuses for good is no longer tried at every settle, where it could hold back the next report and hand-back: the lead is told, with the answer's first words.
 - A subagent's report whose post failed after Kata had taken it (a timeout, say) is no longer posted a second time after the subagent goes on.
 - A failed subagent that gave no answer has its reason posted also when it had commented on its issue itself.
+- A `Kata task:` line that quotes a title, as the delegation rule asks, no longer makes a second item whose title holds the quotes: it names the item of that title.
 - A subagent's earlier question no longer stays up while it works again after Kata was slow and then failed.
 - While a subagent is being started on an item, a `todo_write` that completes or leaves it out is refused. Before, it closed the item or was refused in words that asked for a close.
 

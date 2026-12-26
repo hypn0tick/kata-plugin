@@ -80,7 +80,15 @@ export const untrackedMarker = (text: string): boolean => /^[ \t]*Kata: untracke
 
 // The title a spawn's text asks to be made a plan item and worked: its `Kata task: <title>` line.
 const TASK_LINE = /^[ \t]*Kata task:[ \t]*(\S[^\r\n]*?)[ \t]*\r?$/m;
+// A title quoted as a whole is the title without the quotes: a lead is told to name an item by its exact title in quotes. Quotes inside one come
+// in pairs, so `"fast" versus "slow"` is not a quoted title.
+const QUOTED_TITLE = /^(?:"((?:[^"]|(?<=[\s(])"[^"]*")*)"|\u201c((?:[^\u201c\u201d]|\u201c[^\u201c\u201d]*\u201d)*)\u201d|`([^`]*)`)$/;
+const unquoted = (value: string): string => {
+	const quoted = QUOTED_TITLE.exec(value);
+	return (quoted && (quoted[1] ?? quoted[2] ?? quoted[3])?.trim()) || value;
+};
 export function taskMarker(text: string): string | undefined {
-	return TASK_LINE.exec(text)?.[1];
+	const value = TASK_LINE.exec(text)?.[1];
+	return value === undefined ? undefined : unquoted(value);
 }
-export const taskMarkers = (text: string): string[] => [...text.matchAll(new RegExp(TASK_LINE, "gm"))].map(match => match[1]);
+export const taskMarkers = (text: string): string[] => [...text.matchAll(new RegExp(TASK_LINE, "gm"))].map(match => unquoted(match[1]));

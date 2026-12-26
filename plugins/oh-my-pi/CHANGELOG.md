@@ -35,6 +35,7 @@ All notable changes to `@dangerboi/kata-omp` are listed here. The format follows
 - An earlier answer of a subagent that could not be posted is now a comment of its own, posted ahead of the next report, also when that run commented for itself or the issue has closed. Before, it was joined to the next report, and lost when that one was not posted.
 - An earlier answer of a subagent that Kata refuses for good is no longer tried at every settle, where it could hold back the next report and hand-back: the lead is told, with the answer's first words.
 - A subagent's report whose post failed after Kata had taken it (a timeout, say) is no longer posted a second time after the subagent goes on.
+- A `Kata task:` line that quotes a title, as the delegation rule asks, no longer makes a second item whose title holds the quotes: it names the item of that title.
 - While a subagent is being started on an item, the lead's `todo` `done`, `drop` and `rm` on it are refused; before, `drop` and `rm` closed it and a ticket item's `done` went through. A `todo` `start` of it writes nothing and says nothing; the next list change writes it if no subagent took the item.
   - A `task` call that another extension or the approval prompt refused no longer keeps its item reserved.
 

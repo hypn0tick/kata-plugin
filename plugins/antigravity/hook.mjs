@@ -1094,10 +1094,16 @@ var HANDLE_REPLY = "Your task names a comment. Answer it with a typed reply on y
 var assignmentText = (ref, teammate) => `Your Kata issue is ${ref}; your teammate is ${teammate}.`;
 var untrackedMarker = (text) => /^[ \t]*Kata: untracked[ \t]*\r?$/m.test(text);
 var TASK_LINE = /^[ \t]*Kata task:[ \t]*(\S[^\r\n]*?)[ \t]*\r?$/m;
+var QUOTED_TITLE = /^(?:"((?:[^"]|(?<=[\s(])"[^"]*")*)"|\u201c((?:[^\u201c\u201d]|\u201c[^\u201c\u201d]*\u201d)*)\u201d|`([^`]*)`)$/;
+var unquoted = (value) => {
+  const quoted = QUOTED_TITLE.exec(value);
+  return quoted && (quoted[1] ?? quoted[2] ?? quoted[3])?.trim() || value;
+};
 function taskMarker(text) {
-  return TASK_LINE.exec(text)?.[1];
+  const value = TASK_LINE.exec(text)?.[1];
+  return value === undefined ? undefined : unquoted(value);
 }
-var taskMarkers = (text) => [...text.matchAll(new RegExp(TASK_LINE, "gm"))].map((match) => match[1]);
+var taskMarkers = (text) => [...text.matchAll(new RegExp(TASK_LINE, "gm"))].map((match) => unquoted(match[1]));
 
 // core/status.ts
 var OPEN = new Set(["pending", "in_progress", "blocked"]);
@@ -10051,7 +10057,7 @@ function createSettlement(deps) {
 var CHECKLIST_FROM = "0.29.0";
 var stepsIn = (issue) => stepsOf(issue.metadata) ?? [];
 var keyOf2 = (text) => squeeze(sendable(text));
-var unquoted = (text) => text.replace(/"/g, "'");
+var unquoted2 = (text) => text.replace(/"/g, "'");
 var writer = ({ kata, job, ref, cwd }, action) => async (revision, ...rest) => JSON.parse(await kata.run(job, ["checklist", action, ref, ...action === "add" ? ["--if-match", `rev-${revision}`, "--", ...rest] : [...rest, "--if-match", `rev-${revision}`]], cwd));
 async function addSteps(target, texts, out) {
   const write = writer(target, "add");
@@ -10098,8 +10104,8 @@ async function tickSteps(target, items, out, refuse) {
   let steps = stepsIn(issue), revision = issue.revision;
   const tick = new Map, unknown = [], ambiguous = [];
   for (const item of items) {
-    const byId = steps.find((step) => step.id === item.trim()), key = unquoted(keyOf2(item));
-    const named = byId ? [byId] : steps.filter((step) => unquoted(step.text) === key || unquoted(shownStep(step.text)) === key);
+    const byId = steps.find((step) => step.id === item.trim()), key = unquoted2(keyOf2(item));
+    const named = byId ? [byId] : steps.filter((step) => unquoted2(step.text) === key || unquoted2(shownStep(step.text)) === key);
     const open = named.filter((step) => !step.done);
     if (!named.length)
       unknown.push(item);

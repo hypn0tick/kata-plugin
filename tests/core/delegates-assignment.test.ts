@@ -661,6 +661,21 @@ test("a Kata task line with a new title next to an item's quoted title makes its
   expect((await show(parent)).children.map((c: any) => c.title).sort()).toEqual(["Build the mu widget", "Lead step", "Something else"]);
 });
 
+test("a Kata task line that quotes a title names that item, and a new quoted title loses its quotes", async () => {
+  const a = lead(); const parent = await a.plan(["Build the pi widget", "Lead step"]);
+  const ref = await childRef(parent, "Build the pi widget");
+  await a.delegates.apply(a.started("pi", 'Kata task: "Build the pi widget"'));
+  expect(await a.delegate("pi").assignment()).toContain(ref);
+  await a.delegates.apply(a.started("rho", "Kata task: \u201cBuild the rho widget\u201d"));
+  expect((await show(parent)).children.map((c: any) => c.title).sort()).toEqual(["Build the pi widget", "Build the rho widget", "Lead step"]);
+});
+
+test("a Kata task line keeps quotes that do not wrap its whole title", () => {
+  const titles = ['Rename the "fast" path', '"fast" versus "slow"', 'Say "no"'];
+  for (const title of titles) expect(taskMarker(`Kata task: ${title}`)).toBe(title);
+  expect(taskMarker('Kata task: "Rename the "fast" path"')).toBe('Rename the "fast" path');
+});
+
 test("a Kata task line naming a closed item runs untracked with that item as context, and the lead is told once", async () => {
   const a = lead(); const parent = await a.plan(["Build the xi widget", "Lead step"]);
   const ref = await childRef(parent, "Build the xi widget");

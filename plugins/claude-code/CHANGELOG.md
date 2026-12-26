@@ -41,6 +41,7 @@ All notable changes to the `kata-cc` Claude Code plugin are listed here. The for
 - An earlier answer of a subagent that Kata refuses for good is no longer tried at every settle, where it could hold back the next report and hand-back: the lead is told, with the answer's first words.
 - A subagent's report whose post failed after Kata had taken it (a timeout, say) is no longer posted a second time after the subagent goes on.
 - A failed subagent that gave no answer has its reason posted also when it had commented on its issue itself.
+- A `Kata task:` line that quotes a title, as the delegation rule asks, no longer makes a second item whose title holds the quotes: it names the item of that title.
 - A subagent's earlier question no longer stays up while it works again after Kata failed several times in a row.
 - During Kata outages, a question a subagent asked while it waited between turns stays up, and an earlier one goes once the subagent has really ended and starts again.
 - Another plugin's slow hook at the end of a subagent's turn no longer gets the subagent's task handed back while its next turn is running.
