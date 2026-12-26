@@ -103,9 +103,18 @@ test("a background result names each spawn by the id omp gave it, with the reque
   expect(text).toContain("Kata: 1-Explore: untracked, model not reported yet, effort auto, resolved level not reported yet.");
   const frame = { parentToolCallId: "effort-result", index: 0, progress: { id: "0-A", resolvedModel: "m2", resolvedThinkingLevel: "low" } };
   await app.emit("task:subagent:progress", frame);
-  expect(await view(app)).toContain("Kata: 0-A runs on m2 at effort low.");
+  expect(await view(app)).toContain("Kata: 0-A runs on m2 at effort low: asked for high; write agent://0-A/effort to change it.");
   await app.emit("task:subagent:progress", frame);
   expect(await view(app)).not.toContain("runs on");
+});
+
+test("a spawn told at the level it asked for gets no advice to change it", async () => {
+  const app = await lead("med");
+  const input = { name: "Even", task: 'Finish "Implement gadget"' };
+  await spawn(app, "effort-even", input);
+  await asyncResult(app, "effort-even", { ...input, effort: "med" }, [{ index: 0, id: "0-Even" }]);
+  await app.emit("task:subagent:progress", { parentToolCallId: "effort-even", index: 0, progress: { id: "0-Even", resolvedModel: "m5", resolvedThinkingLevel: "medium" } });
+  expect(await view(app)).toContain("Kata: 0-Even runs on m5 at effort medium.");
 });
 
 test("a frame that arrives before the result is read is used in the result and not told twice", async () => {

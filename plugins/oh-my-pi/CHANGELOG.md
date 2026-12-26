@@ -21,6 +21,10 @@ All notable changes to `@dangerboi/kata-omp` are listed here. The format follows
   - A session of another actor cannot start a pending task, just as it cannot take a started one. Sessions and subagents of the same actor still can, once no other session holds it.
   - `kata ready --owner <actor>` also lists the pending tasks of the actor's other sessions.
 
+#### Delegates
+
+- When a subagent runs at another effort level than its spawn asked for (omp picks the level among those the model supports, so `med` can run at `high`), the line that reports it says which was asked for and how to change it.
+
 ### Fixed
 
 #### Plans

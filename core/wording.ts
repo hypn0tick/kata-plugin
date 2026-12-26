@@ -381,8 +381,19 @@ export const delegateEffortOffLine = (level: string) => `Kata: delegateEffort is
 export const effortText = (requested?: string, resolved?: string) => resolved ? `${resolved}${requested ? ` (requested ${requested})` : ""}` : `${requested ? `requested ${requested}` : "auto"}, resolved level not reported yet`;
 // One spawn of a task result: `who` is the id omp gave it (or its position when none); `work` is what it works.
 export const spawnResultLine = (who: string, work: string, model: string, effort: string) => `Kata: ${who}: ${work}, model ${model}, effort ${effort}.`;
-// The lead's line once omp reports the model and effort a background spawn resolved to.
-export const spawnResolvedLine = (who: string, model: string, effort: string) => `Kata: ${who} runs on ${model} at effort ${effort}.`;
+// The level each of omp's spawn effort words reads as. omp picks the level among those the model supports, so a spawn can run at another.
+const ASKED_LEVELS: Record<string, string> = { lo: "low", med: "medium", hi: "high" };
+// The level a spawn asked for when it runs at another; undefined when they agree or either is unknown.
+export const effortMissed = (requested?: string, resolved?: string): string | undefined => {
+	const asked = requested && (ASKED_LEVELS[requested] ?? requested);
+	return asked && resolved && asked !== resolved ? asked : undefined;
+};
+// How the lead changes the level of a subagent that is still running.
+export const effortChange = (agent: string) => `write agent://${agent}/effort to change it`;
+// The lead's line once omp reports the model and effort a background spawn resolved to; `asked` is the level it asked for when it differs.
+export const spawnResolvedLine = (who: string, model: string, effort: string, asked?: string) => asked
+	? `Kata: ${who} runs on ${model} at effort ${effort}: asked for ${asked}; ${effortChange(who)}.`
+	: `Kata: ${who} runs on ${model} at effort ${effort}.`;
 
 // How the lines below say what a spawn named (`ToolAdvice.spawnName`).
 export const spawnMarker = (title: string, by?: string) => {

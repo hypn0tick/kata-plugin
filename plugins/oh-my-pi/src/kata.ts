@@ -6,7 +6,7 @@ import { entrySession, isCoreEntry } from "../core/saved-state";
 import { hasConversation } from "../core/host-session";
 import { left } from "./left-state";
 import { NATIVE_TODO_COMMANDS } from "../core/todo-tool";
-import { delegateEffortOffLine, effortText, itemRow, NATIVE_WORDING, REWRITTEN_NOTE, spawnResolvedLine, spawnResultLine, TODO_WORDING } from "../core/wording";
+import { delegateEffortOffLine, effortChange, effortMissed, effortText, itemRow, NATIVE_WORDING, REWRITTEN_NOTE, spawnResolvedLine, spawnResultLine, TODO_WORDING } from "../core/wording";
 import { taskMarker } from "../core/delegate-text";
 import { itemPrefix } from "../core/refs";
 import { guardCall } from "./guard-call";
@@ -45,7 +45,7 @@ const OUTCOME: Readonly<Record<string, DelegateOutcome>> = { completed: "complet
 // `spawns`: what each spawn works and the effort the plugin or the call requested, for the Kata line of the call's result. `label`: the item's name, or its position when it has none.
 type SpawnInfo = { label: string; work: string; effort?: string };
 // A spawn whose resolved model and effort omp has not reported: `seen` is what a frame carried before the result was read; `open` once the result went out without them, so the frame that brings them is told to the lead.
-type Unreported = { lead?: string; label: string; model?: string; level?: string; open?: boolean; ended?: boolean };
+type Unreported = { lead?: string; label: string; effort?: string; model?: string; level?: string; open?: boolean; ended?: boolean };
 type TaskCall = { texts: string[]; context?: string; jobs?: Set<string>; spawns?: SpawnInfo[] };
 const EFFORTS = new Set(["lo", "med", "hi"]);
 
@@ -491,7 +491,10 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 				: !bound[i] ? "untracked"
 				// A title in the form of a ticket is read, and may be refused, when the item is made.
 				: itemPrefix(taskMarker(texts[i])!) ? "binding decided when it starts" : `works a new item ("${taskMarker(texts[i])}")`;
-			return { label: labels[i], work, ...(typeof given[i]?.effort === "string" ? { effort: given[i].effort } : {}) };
+			const effort: string | undefined = typeof given[i]?.effort === "string" ? given[i].effort : undefined;
+			const wait = awaiting.get(`${call}:${i}`);
+			if (wait) wait.effort = effort;
+			return { label: labels[i], work, ...(effort === undefined ? {} : { effort }) };
 		});
 		if (given.some((item, i) => item !== items[i])) return { input: Array.isArray(event.input?.tasks) ? { ...event.input, tasks: given } : given[0] };
 	}
@@ -507,7 +510,7 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 		wait.level = level; wait.model = named(payload.progress.resolvedModel) ?? wait.model;
 		if (!wait.open || !seen || !main(seen)) return;
 		awaiting.delete(key);
-		core.todo.tell(seen, `spawn-resolved:${key}`, spawnResolvedLine(named(payload.progress.id) ?? wait.label, wait.model ?? "pending", level));
+		core.todo.tell(seen, `spawn-resolved:${key}`, spawnResolvedLine(named(payload.progress.id) ?? wait.label, wait.model ?? "pending", level, effortMissed(wait.effort, level)));
 	});
 	// One line per spawn that ran. A blocking call's results carry the resolved model and effort; a background call's progress rows may not yet, and then what a frame brought before this result is used, or the line says so and a later frame is told to the lead.
 	function spawnResult(call: TaskCall | undefined, event: any): string | undefined {
@@ -520,7 +523,9 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 			if (!background) { awaiting.delete(key); if (!row) continue; }
 			const level = resolvedLevel(row?.resolvedThinkingLevel) ?? wait?.level, model = named(row?.resolvedModel) ?? wait?.model;
 			if (wait && background) { if (level || wait.ended) awaiting.delete(key); else wait.open = true; }
-			lines.push(spawnResultLine(named(row?.id) ?? spawn.label, spawn.work, model ?? "not reported yet", effortText(spawn.effort, level)));
+			const id = named(row?.id), line = spawnResultLine(id ?? spawn.label, spawn.work, model ?? "not reported yet", effortText(spawn.effort, level));
+			// A blocking call's subagents have ended: only a background one's level can still be changed.
+			lines.push(background && id && effortMissed(spawn.effort, level) ? `${line} To change it, ${effortChange(id)}.` : line);
 		}
 		return lines.length ? lines.join("\n") : undefined;
 	}
