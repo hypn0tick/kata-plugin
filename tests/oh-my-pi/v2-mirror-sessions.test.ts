@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { eventually, finishes, holdKata, holdNext, shortened } from "../support/kata-fixture";
 import { v2Fixture } from "./v2-fixture";
 import { clearTranscriptEnv, mirrorFailures, ompHost, rawOmpHost as rawHost } from "./omp-host";
-import { parentEntry, snapshotEntry } from "../../core/saved-state";
+import { parentEntry, savedSnapshot, snapshotEntry } from "../../core/saved-state";
 import { LIMITS as OMP_LIMITS } from "../../plugins/oh-my-pi/core/limits";
 import { sessionParentKeys } from "../../core/model";
 import { ompCore } from "../support/core-host";
@@ -472,12 +472,12 @@ test("a snapshot another caller saved from the same memory after the mirror's ow
   const { app, event, replace } = rawOmpHost(`v2-same-memory-${unique()}`, () => undefined);
   await event("session_start");
   await replace(listOf([parserTask, "pending"], [docsTask, "pending"]));
-  const stale = app.entries[app.entries.length - 1].data;
+  const stale = savedSnapshot(app.entries, "omp")!;
   // The parser task is started: the mirror's snapshot has it in progress.
   await replace(listOf([parserTask, "in_progress"], [docsTask, "pending"]));
   const mirrored = app.entries[app.entries.length - 1];
   // Another caller (a delegate exit) saved a snapshot after it from the same memory. Its content is the older list's here, so a reload from it would start the task again.
-  app.entries.push({ id: "entry-other-caller", type: "custom", customType: snapshotEntry("omp"), data: { ...stale, native: { ...stale.native, leaf: mirrored.id } } });
+  app.entries.push({ id: "entry-other-caller", type: "custom", customType: snapshotEntry("omp"), data: { ...stale, native: { ...stale.native!, leaf: mirrored.id } } });
   // The agent sets the task back to pending in Kata. The kept memory has it in progress, as the list does, so the list changes nothing; a
   // reload from the older snapshot, which has it pending, would see it started in the list and start it again.
   const parent = await planParentOf(parserTask), parser = await childRef(parent, parserTask);
@@ -508,7 +508,7 @@ test("a snapshot of branch Z that landed on branch W (a mirror held across /tree
   hold.release();
   await slow;
   // The held mirror's snapshot landed on W, stamped with Z's leaf, which is not on W: W's next mirror must not load it.
-  const landed = branchW.filter((e: any) => e.customType === snapshotEntry("omp") && e.data.native?.leaf === "entry-z");
+  const landed = branchW.filter((_, at) => savedSnapshot(branchW.slice(0, at + 1), "omp")?.native?.leaf === "entry-z");
   expect(landed.length).toBeGreaterThan(0);
   // W is bound again (a /tree): its memory comes from the latest snapshot on W whose leaf is on W, not from Z's.
   await event("session_tree");

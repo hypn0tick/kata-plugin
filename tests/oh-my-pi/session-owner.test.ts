@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { EVIDENCE, eventually, MESSAGE, realKata, unique } from "../support/kata-fixture";
 import { ompHost } from "./omp-host";
 import type { TodoStatus } from "./omp-native-todo";
-import { parentEntry, snapshotEntry } from "../../core/saved-state";
+import { parentEntry, savedSnapshot } from "../../core/saved-state";
 
 // Who holds a plan task when several lead sessions of one user share a plan parent, on omp's native todo. Two leads have the same
 // actor and the same empty teammate (no KATA_TEAMMATE): only the session marker tells them apart. A session marks the tasks its
@@ -109,8 +109,7 @@ test("a resumed session keeps its fork lineage from the snapshot", async () => {
   await a.begin(name);
   const fork = lead("session-f", parent, { parentSession: "session-a" });
   await fork.seed([name, "in_progress"]);
-  const snapshot = fork.entries.findLast(e => e.customType === snapshotEntry("omp"))?.data;
-  expect(snapshot.ownSessions).toEqual(["session-f", "session-a"]);
+  expect(savedSnapshot(fork.entries, "omp", "session-f")?.ownSessions).toEqual(["session-f", "session-a"]);
   // Resumed with the same branch but no fork header: the saved sessions still include the source.
   const resumed = ompHost({ run: args => run(args), cwd, sid: "session-f", agent: { kind: "main", id: "main-session-f" }, entries: [...fork.entries] });
   await resumed.event("session_start");

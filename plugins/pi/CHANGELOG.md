@@ -25,6 +25,10 @@ All notable changes to `@dangerboi/kata-pi` are listed here. The format follows 
 
 ### Fixed
 
+#### Saved state
+
+- A long session with a long plan no longer makes its session file and pi's memory grow by the whole plan at every change. The saved state is written as what changed since the last one, and whole again only once those changes add up to its size. A session saved by an earlier version resumes as before; an earlier version resuming a session this one saved goes on from the last whole state.
+
 #### Plans
 
 - The stop reminder no longer lists a pending task that waits on an open one, such as a later phase's task while the earlier phase is blocked, and none is sent when nothing else is left. A task in progress is still listed. Thanks to @salmonumbrella ([#891](https://github.com/Dangerboi/kata-plugin/issues/891)).

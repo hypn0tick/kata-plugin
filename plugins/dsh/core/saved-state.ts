@@ -6,6 +6,7 @@ import type { SavedEntry } from "./host-types";
 import type { SavedLeadNotices } from "./lead-notices";
 import type { Plan, Task } from "./model";
 import { isRecord, OPEN } from "./status";
+import { changed, changeOf, type Change } from "./value-change";
 import type { SavedNative } from "./native-mirror";
 import type { SavedParent } from "./plan-parent";
 import type { SettlementSnapshot } from "./settlement";
@@ -18,6 +19,9 @@ export type Snapshot = SettlementSnapshot & { version: number; sessionId: string
 // How many project names a session saves: the latest ones.
 const SAVED_NAMES = 100;
 const SNAPSHOT_VERSION = 1;
+// The same entry holding only what changed since the snapshot of the entry `base`, itself a whole one or a change (see `snapshotLog`). A plugin from before it skips it.
+type SnapshotChange = { version: number; sessionId: string; base: string; change: Change };
+const CHANGE_VERSION = 2;
 type SnapshotParts = { sessionId: string; ownSessions: readonly string[]; plan: Plan; named: readonly Task[]; deletedParent?: string; planned?: boolean; settlement: SettlementSnapshot; delegates: readonly SavedDelegate[]; lead: SavedLeadNotices; verdicts?: number; unqualified?: readonly { ref: string; workspace: string; tries?: number; hinted?: true; ttl?: true }[]; hinted?: readonly string[]; linkNotes?: readonly string[]; native?: Snapshot["native"]; teammate?: string; inboxName?: string; moved?: string; names?: readonly string[]; listed?: ReadonlySet<string>; swept?: readonly string[] };
 // A web URL names the daemon's per-run address, so a saved task keeps none: the next read supplies it. A finished item's checklist is shown nowhere.
 const saved = ({ url: _url, steps, ...task }: Task): Task => steps && OPEN.has(task.status) ? { ...task, steps } : task;
@@ -77,7 +81,8 @@ function finishedEntries(entries: readonly unknown[], namespace: string, session
 // The delegates a lead saved: `snapshot`'s (its latest snapshot among `entries`), each replaced by the delegate's finished entry when that
 // is newer, and the finished records the snapshot does not hold.
 export function savedDelegates(entries: readonly unknown[], namespace: string, session: string, snapshot: Snapshot | undefined): SavedDelegate[] {
-	const finished = finishedEntries(entries, namespace, session), at = snapshot ? entries.findIndex(entry => (entry as { data?: unknown } | undefined)?.data === snapshot) : -1;
+	const source = snapshot && (rebuiltFrom.get(snapshot) ?? snapshot);
+	const finished = finishedEntries(entries, namespace, session), at = source ? entries.findIndex(entry => (entry as { data?: unknown } | undefined)?.data === source) : -1;
 	const kept = (Array.isArray(snapshot?.delegates) ? snapshot.delegates : []).filter(r => !((finished.get(r.id)?.at ?? -1) > at));
 	const held = new Set(kept.map(r => r.id));
 	return [...kept, ...[...finished].flatMap(([id, e]) => e.record && !held.has(id) ? [e.record] : [])];
@@ -85,14 +90,67 @@ export function savedDelegates(entries: readonly unknown[], namespace: string, s
 // What the lead's finished entries among `entries` hold, by delegate: the encoding the next save compares a record with.
 export const finishedWritten = (entries: readonly unknown[], namespace: string, session: string | undefined): Map<string, string> =>
 	new Map(session ? [...finishedEntries(entries, namespace, session)].flatMap(([id, e]) => e.record ? [[id, JSON.stringify(e.record)] as const] : []) : []);
-// The latest snapshot of `namespace` among `entries` that the core can read: version 1, written by `session` when one is named,
-// and accepted by `accept`. Hosts that keep one session's entries name no session.
-export function savedSnapshot(entries: readonly unknown[] | undefined, namespace: string, session?: string, accept: (data: Snapshot) => boolean = () => true): Snapshot | undefined {
-	for (let at = (entries?.length ?? 0) - 1; at >= 0; at--) {
-		const entry = entries![at] as { type?: string; customType?: string; data?: Snapshot } | undefined;
-		const data = entry?.data;
-		if (entry?.type === "custom" && entry.customType === snapshotEntry(namespace) && data?.version === SNAPSHOT_VERSION && (session === undefined || data.sessionId === session) && accept(data)) return data;
+type StateEntry = { id?: unknown; type?: string; customType?: string; data?: Snapshot | SnapshotChange };
+// The saved change a rebuilt snapshot was read from: its place among the entries is that entry's.
+const rebuiltFrom = new WeakMap<Snapshot, SnapshotChange>();
+// The snapshot the entry at `from` holds: its own, or its change made on its base's. `known` keeps what was rebuilt, by entry id. Undefined when it
+// cannot be read: another version, a base that is not among the entries before it, or a change that does not fit it.
+function snapshotAt(entries: readonly unknown[], from: number, namespace: string, known: Map<unknown, Snapshot>): Snapshot | undefined {
+	const changes: { id: unknown; data: SnapshotChange }[] = [];
+	let whole: Snapshot | undefined, wanted: string | undefined;
+	for (let at = from; at >= 0 && !whole; at--) {
+		const entry = entries[at] as StateEntry | undefined;
+		if (wanted !== undefined && entry?.id !== wanted) continue;
+		if (entry?.type !== "custom" || entry.customType !== snapshotEntry(namespace)) return undefined;
+		whole = known.get(entry.id);
+		if (whole) break;
+		if (entry.data?.version === SNAPSHOT_VERSION) whole = entry.data as Snapshot;
+		else if (entry.data?.version === CHANGE_VERSION) {
+			const data = entry.data as SnapshotChange;
+			changes.push({ id: entry.id, data });
+			wanted = data.base;
+		} else return undefined;
 	}
+	for (const { id, data } of changes.reverse()) {
+		if (!whole) return undefined;
+		try { whole = changed(whole, data.change) as Snapshot; } catch { return undefined; }
+		rebuiltFrom.set(whole, data);
+		known.set(id, whole);
+	}
+	return whole;
+}
+// The latest snapshot of `namespace` among `entries` that the core can read, written by `session` when one is named, and accepted by
+// `accept`. Hosts that keep one session's entries name no session.
+export function savedSnapshot(entries: readonly unknown[] | undefined, namespace: string, session?: string, accept: (data: Snapshot) => boolean = () => true): Snapshot | undefined {
+	const known = new Map<unknown, Snapshot>();
+	for (let at = (entries?.length ?? 0) - 1; at >= 0; at--) {
+		const entry = entries![at] as StateEntry | undefined;
+		if (entry?.type !== "custom" || entry.customType !== snapshotEntry(namespace) || session !== undefined && entry.data?.sessionId !== session) continue;
+		const snapshot = snapshotAt(entries!, at, namespace, known);
+		if (snapshot && accept(snapshot)) return snapshot;
+	}
+}
+// `append` for a host whose log keeps every entry, on disk and in memory: with a whole snapshot at each change that log grows by the size of the
+// plan each time. A snapshot goes in as its change from the last one this log wrote, while that one is on the branch and the changes since the last
+// whole one take less than a whole one does; so the whole ones after the first take no more than the changes between them.
+// `branch`: the session's current branch, whose last entry is the one just appended.
+export function snapshotLog(namespace: string, append: (type: string, data: unknown) => void, branch: () => readonly unknown[] | undefined): (type: string, data: unknown) => void {
+	let last: { id: string; snapshot: unknown; behind: number } | undefined;
+	return (type, data) => {
+		if (type !== snapshotEntry(namespace)) { append(type, data); return; }
+		// A copy: the log and `last` hold it, and the state it was made from goes on changing.
+		const text = JSON.stringify(data), snapshot: Snapshot = JSON.parse(text);
+		let entry: Snapshot | SnapshotChange = snapshot, behind = 0;
+		const base = last;
+		if (base && branch()?.some(saved => (saved as StateEntry | undefined)?.id === base.id)) {
+			const change: SnapshotChange = { version: CHANGE_VERSION, sessionId: snapshot.sessionId, base: base.id, change: changeOf(base.snapshot, snapshot) ?? { fields: {} } };
+			const size = base.behind + JSON.stringify(change).length;
+			if (size < text.length) { entry = change; behind = size; }
+		}
+		append(type, entry);
+		const saved = branch()?.at(-1) as StateEntry | undefined;
+		last = saved?.data === entry && typeof saved.id === "string" ? { id: saved.id, snapshot, behind } : undefined;
+	};
 }
 
 // The entries the core writes for one session: its snapshot and a finished delegate's. The parent binding is not one: it names its owner,

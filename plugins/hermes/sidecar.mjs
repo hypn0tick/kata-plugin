@@ -11162,11 +11162,45 @@ function groupsOf(plan) {
   return groups;
 }
 
+// core/value-change.ts
+function changed(before, change) {
+  if ("to" in change)
+    return change.to;
+  if ("fields" in change) {
+    if (!isRecord(before))
+      throw new TypeError("a change of fields needs an object");
+    const next = new Map(Object.entries(before));
+    for (const key of change.gone ?? [])
+      next.delete(key);
+    for (const [key, part] of Object.entries(change.fields))
+      next.set(key, changed(next.get(key), part));
+    return Object.fromEntries(next);
+  }
+  if (!Array.isArray(before))
+    throw new TypeError("a change of items needs a list");
+  if ("parts" in change)
+    return change.parts.flatMap((part) => {
+      if ("put" in part)
+        return part.put;
+      if (part.from + part.count > before.length)
+        throw new RangeError("a kept stretch is past the end of the list");
+      return before.slice(part.from, part.from + part.count);
+    });
+  const next = [...before];
+  for (const [at, part] of Object.entries(change.items)) {
+    if (!(Number(at) < next.length))
+      throw new RangeError("a changed item is past the end of the list");
+    next[Number(at)] = changed(next[Number(at)], part);
+  }
+  return next;
+}
+
 // core/saved-state.ts
 var entryName = (namespace, kind) => `io.kata.${namespace}.${kind}`;
 var snapshotEntry = (namespace) => entryName(namespace, "state");
 var SAVED_NAMES = 100;
 var SNAPSHOT_VERSION = 1;
+var CHANGE_VERSION = 2;
 var saved = ({ url: _url, steps, ...task }) => steps && OPEN.has(task.status) ? { ...task, steps } : task;
 function encodeSnapshot({ sessionId, ownSessions, plan, named, deletedParent, planned, settlement, delegates, lead, verdicts, unqualified, hinted, linkNotes, native, teammate, inboxName, moved, names, listed, swept }) {
   const kept = names && [...names].sort((a, b) => Number(!listed?.has(a)) - Number(!listed?.has(b))).slice(-SAVED_NAMES);
@@ -11233,18 +11267,57 @@ function finishedEntries(entries, namespace, session) {
   return found;
 }
 function savedDelegates(entries, namespace, session, snapshot) {
-  const finished = finishedEntries(entries, namespace, session), at = snapshot ? entries.findIndex((entry) => entry?.data === snapshot) : -1;
+  const source = snapshot && (rebuiltFrom.get(snapshot) ?? snapshot);
+  const finished = finishedEntries(entries, namespace, session), at = source ? entries.findIndex((entry) => entry?.data === source) : -1;
   const kept = (Array.isArray(snapshot?.delegates) ? snapshot.delegates : []).filter((r) => !((finished.get(r.id)?.at ?? -1) > at));
   const held = new Set(kept.map((r) => r.id));
   return [...kept, ...[...finished].flatMap(([id, e]) => e.record && !held.has(id) ? [e.record] : [])];
 }
 var finishedWritten = (entries, namespace, session) => new Map(session ? [...finishedEntries(entries, namespace, session)].flatMap(([id, e]) => e.record ? [[id, JSON.stringify(e.record)]] : []) : []);
+var rebuiltFrom = new WeakMap;
+function snapshotAt(entries, from, namespace, known) {
+  const changes = [];
+  let whole, wanted;
+  for (let at = from;at >= 0 && !whole; at--) {
+    const entry = entries[at];
+    if (wanted !== undefined && entry?.id !== wanted)
+      continue;
+    if (entry?.type !== "custom" || entry.customType !== snapshotEntry(namespace))
+      return;
+    whole = known.get(entry.id);
+    if (whole)
+      break;
+    if (entry.data?.version === SNAPSHOT_VERSION)
+      whole = entry.data;
+    else if (entry.data?.version === CHANGE_VERSION) {
+      const data = entry.data;
+      changes.push({ id: entry.id, data });
+      wanted = data.base;
+    } else
+      return;
+  }
+  for (const { id, data } of changes.reverse()) {
+    if (!whole)
+      return;
+    try {
+      whole = changed(whole, data.change);
+    } catch {
+      return;
+    }
+    rebuiltFrom.set(whole, data);
+    known.set(id, whole);
+  }
+  return whole;
+}
 function savedSnapshot(entries, namespace, session, accept = () => true) {
+  const known = new Map;
   for (let at = (entries?.length ?? 0) - 1;at >= 0; at--) {
     const entry = entries[at];
-    const data = entry?.data;
-    if (entry?.type === "custom" && entry.customType === snapshotEntry(namespace) && data?.version === SNAPSHOT_VERSION && (session === undefined || data.sessionId === session) && accept(data))
-      return data;
+    if (entry?.type !== "custom" || entry.customType !== snapshotEntry(namespace) || session !== undefined && entry.data?.sessionId !== session)
+      continue;
+    const snapshot = snapshotAt(entries, at, namespace, known);
+    if (snapshot && accept(snapshot))
+      return snapshot;
   }
 }
 function withLeftBehind(saved, left) {

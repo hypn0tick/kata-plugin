@@ -2,7 +2,7 @@
 
 import { createAsides } from "../core/asides";
 import { createKataCore } from "../core/kata-core";
-import { entrySession, isCoreEntry } from "../core/saved-state";
+import { entrySession, isCoreEntry, snapshotLog } from "../core/saved-state";
 import { hasConversation } from "../core/host-session";
 import { left } from "./left-state";
 import { NATIVE_TODO_COMMANDS } from "../core/todo-tool";
@@ -83,6 +83,7 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 	};
 	const reload = async (ctx: any) => { stored = await loadPluginSettings(ctx.cwd, debug); };
 	const asides = createAsides({ branch: () => seen?.sessionManager?.getBranch?.(), idle: () => seen?.isIdle?.() });
+	const save = snapshotLog(NAMESPACE, (type, data) => pi.appendEntry(type, data), () => seen?.sessionManager?.getBranch?.());
 	const core = createKataCore({
 		platform: nodePlatform,
 		detached: (file, args, opts) => runtime.spawnDetached(file, args, opts, error => debug(`Kata attention skipped: ${String(error)}`)),
@@ -98,7 +99,7 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 			const session = entrySession(data);
 			const live = leadSession();
 			if (isCoreEntry(NAMESPACE, type) && live && session !== live) { debug(`skipped ${type} for ${session}: live session is ${live}`); return; }
-			pi.appendEntry(type, data);
+			save(type, data);
 			// A core entry of the session: its sidecar's point moves on, and what the sidecar held is in the session's own state now.
 			if (isCoreEntry(NAMESPACE, type)) { left.wrote(session, () => seen?.sessionManager?.getBranch?.()); left.saved(session); }
 		},

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { eventually, MISSING_ID } from "../support/kata-fixture";
+import { savedSnapshot, snapshotEntry } from "../../core/saved-state";
 import { execKata } from "../../core/node-host";
 import { federationOffline } from "../support/kata-errors";
 import { OMP_KEYS } from "../support/host-keys";
@@ -118,7 +119,7 @@ test("a ticket item done on its last open item stays completed when the session 
   const item = `v2test#${a}: write the script`;
   await app.call({ op: "init", items: [item] });
   expect((await app.call({ op: "done", task: item })).isError).toBeUndefined();
-  const saved = [...app.entries].reverse().find((entry: any) => entry.data?.named?.length)?.data.named;
+  const saved = savedSnapshot(app.entries, "omp")!.named!;
   expect(saved.map((task: any) => task.status)).toEqual(["completed"]);
   const resumed = host({ sid: app.sid, entries: structuredClone(app.entries) });
   await resumed.event("session_start");
@@ -184,8 +185,9 @@ test("completing the one item omp lists does not flag the ticket last while anot
   await app.call({ op: "init", items: [first, second] });
   // A resumed session whose omp list never held the second item: the plan has it, omp's last-seen list does not. No list sequence
   // reaches it (a dropped item leaves the plan too), so the saved snapshot's memory of omp's list is edited.
-  const entries = structuredClone(app.entries);
-  for (const entry of entries) if (entry.data?.native?.prev) delete entry.data.native.prev[second];
+  const edited = structuredClone(savedSnapshot(app.entries, "omp")!);
+  delete edited.native!.prev[second];
+  const entries = [...structuredClone(app.entries), { id: "entry-edited", type: "custom", customType: snapshotEntry("omp"), data: edited }];
   const resumed = host({ sid: app.sid, entries });
   await resumed.event("session_start");
   await resumed.edit([{ name: "Tasks", tasks: [{ content: first, status: "completed" }] }]);
@@ -585,7 +587,7 @@ test("a finished plan of ticket items leaves the plan, the view and the saved sn
   const view = resultText(await live.call({ op: "view" }));
   expect(view).toContain("bump the version");
   expect(view).not.toContain("write the script");
-  const named = (entries: any[]) => [...entries].reverse().find((entry: any) => entry.data?.named)?.data.named.map((task: any) => task.content);
+  const named = (entries: any[]) => savedSnapshot(entries, "omp")?.named?.map((task: any) => task.content);
   expect(named(live.entries)).toEqual([second]);
   const resumed = host({ sid: live.sid, entries: structuredClone(live.entries) });
   await resumed.event("session_start");
@@ -614,7 +616,7 @@ test("a done item whose ticket is still open stays in the plan after omp's list 
   expect((await app.call({ op: "done", task: item })).isError).toBeUndefined();
   const rest = [{ name: "Tasks", tasks: [{ content: "update the docs", status: "in_progress" as const }] }];
   await app.edit(rest);
-  const named = (entries: any[]) => [...entries].reverse().find((entry: any) => entry.data?.plan)?.data.named?.map((task: any) => task.content) ?? [];
+  const named = (entries: any[]) => savedSnapshot(entries, "omp")?.named?.map((task: any) => task.content) ?? [];
   expect(named(app.entries)).toContain(item);
   await closeRef(`v2test#${a}`, "closed by a person");
   await app.edit([{ name: "Tasks", tasks: [{ content: "update the docs", status: "pending" as const }] }]);
@@ -642,7 +644,7 @@ test("finished ticket items whose tickets the lead closed in the shell leave the
   await app.event("tool_result", { toolName: "bash", input: { command: `kata close v2test#${c} --done --message m --test t`, cwd }, content: [], isError: false });
   const replaced = await app.call({ op: "init", items: [second] });
   expect(replaced.isError, resultText(replaced)).toBeUndefined();
-  const named = [...app.entries].reverse().find((entry: any) => entry.data?.named)?.data.named.map((task: any) => task.content);
+  const named = savedSnapshot(app.entries, "omp")!.named!.map((task: any) => task.content);
   expect(named).toEqual([second]);
   const view = resultText(await app.call({ op: "view" }));
   expect(view).toContain("bump the version");
@@ -697,7 +699,7 @@ test("a ticket item follows its phase's new name, and its done is not repeated",
   const said = (await commentsOf(a)).length;
   list[0]!.name = "Implementation";
   await app.edit(list);
-  const saved = [...app.entries].reverse().find((entry: any) => entry.data?.named)?.data.named;
+  const saved = savedSnapshot(app.entries, "omp")!.named!;
   expect(saved.map((task: any) => task.phase)).toEqual(["Implementation"]);
   expect(await commentsOf(a)).toHaveLength(said);
 });

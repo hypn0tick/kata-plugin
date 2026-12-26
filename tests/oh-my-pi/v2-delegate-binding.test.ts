@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { eventually, later, MISSING_ID } from "../support/kata-fixture";
 import { siblingThrottle } from "../support/kata-errors";
 import { v2Fixture } from "./v2-fixture";
+import { savedSnapshot, snapshotEntry } from "../../core/saved-state";
 import { OMP_KEYS } from "../support/host-keys";
 import { touches } from "./omp-host";
 
@@ -53,7 +54,9 @@ test("a delegate resumed from a state saved without a label labels its items wit
   await eventually(() => issueBoundTo(worked), id);
   await lead.emit("task:subagent:lifecycle", { id, status: "completed", sessionFile });
   await lead.event("session_shutdown");
-  const entries = JSON.parse(JSON.stringify(lead.entries));
+  // Change entries (see `snapshotLog`) are made whole, so that every saved record can be edited where it lies.
+  const saved = JSON.parse(JSON.stringify(lead.entries));
+  const entries = saved.map((entry: any, at: number) => entry.customType === snapshotEntry("omp") ? { ...entry, data: structuredClone(savedSnapshot(saved.slice(0, at + 1), "omp")) } : entry);
   for (const { data } of entries) for (const record of [...data?.delegates ?? [], data?.record]) if (record) { delete record.parentLabel; delete record.binding?.label; }
   const resumed = host({ cwd: dir, sid: lead.sid, entries }); await resumed.event("session_start");
   await resumed.emit("task:subagent:lifecycle", started);

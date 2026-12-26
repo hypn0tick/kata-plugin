@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { eventually, holdKata, shortened } from "../support/kata-fixture";
 import { LIMITS } from "../../plugins/oh-my-pi/core/limits";
+import { savedSnapshot } from "../../core/saved-state";
 import { revisionConflict } from "../support/kata-errors";
 import { OMP_KEYS } from "../support/host-keys";
 import { metaWrite, touches } from "./omp-host";
@@ -540,7 +541,7 @@ test("an item naming a ticket this session's delegate closed joins the plan as c
   const result = await app.call({ op: "init", list: [{ phase: "P", items: [item] }] });
   expect(result.isError, resultText(result)).toBeUndefined();
   expect(notified(app, /already closed/i)).toBe(false);
-  const named = [...app.entries].reverse().find((entry: any) => entry.data?.named)?.data.named;
+  const named = savedSnapshot(app.entries, "omp")!.named!;
   expect(named.map((task: any) => task.status)).toEqual(["completed"]);
 });
 
@@ -557,7 +558,7 @@ test("an item naming a ticket this session's delegate closed joins the plan as c
   const result = await app.call({ op: "init", list: [{ phase: "P", items: [`v2test#${a}: make the change`] }] });
   expect(result.isError, resultText(result)).toBeUndefined();
   expect(notified(app, /already closed/i)).toBe(false);
-  const named = [...app.entries].reverse().find((entry: any) => entry.data?.named)?.data.named;
+  const named = savedSnapshot(app.entries, "omp")!.named!;
   expect(named.map((task: any) => task.status)).toEqual(["completed"]);
 });
 
@@ -574,7 +575,7 @@ test("an item added later that names a ticket this session's delegate closed joi
   const item = `v2test#${a}: make the change`;
   await app.edit([{ name: "P", tasks: [{ content: "Plain step", status: "pending" }, { content: item, status: "in_progress" }] }]);
   expect(notified(app, /already closed/i)).toBe(false);
-  const named = [...app.entries].reverse().find((entry: any) => entry.data?.named)?.data.named;
+  const named = savedSnapshot(app.entries, "omp")!.named!;
   expect(named.map((task: any) => task.status)).toEqual(["completed"]);
 });
 

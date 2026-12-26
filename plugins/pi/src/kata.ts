@@ -9,7 +9,7 @@ import { createAsides } from "../core/asides";
 import { createKataCore } from "../core/kata-core";
 import type { KeptAttention } from "../core/attention";
 import type { Lead, Leaving, ShutdownReason, TodoResult } from "../core/core-api";
-import { entryName } from "../core/saved-state";
+import { entryName, snapshotLog } from "../core/saved-state";
 import { hasConversation } from "../core/host-session";
 import { PROMPT_TAGS } from "../core/wording";
 import { TODO_COMMAND_HELP, TODO_COMMANDS, TODO_SCHEMA } from "../core/todo-tool";
@@ -246,7 +246,7 @@ export default async function piKata(pi: ExtensionAPI, runtime: { execKata: type
 		},
 		exec: hostExec((file, args, options) => pi.exec(file, args, options), (file, args, options) => runtime.execKata(file, args, options),
 			shared ? () => Object.fromEntries([...overlay].map(([name, value]) => [name, value ?? ""])) : undefined),
-		appendEntry: (...args) => pi.appendEntry(...args),
+		appendEntry: snapshotLog(NAMESPACE, (type, data) => pi.appendEntry(type, data), () => liveCtx?.sessionManager.getBranch()),
 		getSessionName: () => pi.getSessionName(),
 		allowUI: ctx => ctx.hasUI === true,
 		isMain: () => role.kind !== "child",
