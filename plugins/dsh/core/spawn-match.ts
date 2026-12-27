@@ -1,7 +1,7 @@
 // Generated from core/spawn-match.ts; edit there.
 import { heldMessage, type Plan, type Task } from "./model";
 import { OPEN } from "./status";
-import { taskMarker, taskMarkers } from "./delegate-text";
+import { takeoverMarker, taskMarker, taskMarkers } from "./delegate-text";
 import type { Refused, Resemblance } from "./delegate-record";
 import { takeoverClause, type ToolWording } from "./wording";
 import { escapeRegExp, FULL_ID_REF, citesIssue, issuePattern, projectOf, qualifiedRefs, sameRef, shortIdOf, wholeRef, itemPrefix, ticketAction } from "./refs";
@@ -84,10 +84,11 @@ export const refusedOf = ({ targets, taken }: Refusal): Refused | undefined => t
 // `context`: tickets the spawn's text cites without working them; its delegate is told to read them only.
 // `shares`: the spawn names an item another agent of its own group holds (see `RunPlugin`), so it gets an issue of its own under that item (made when its delegate is decided); `title` is the item's.
 // `run`: the group of the spawn that reserved `ref`, so a later spawn of that group can tell the holder is one of its own.
-export type Reservation = { ref?: string; ticket?: boolean; title?: string; context?: string[]; blocked?: { ref: string; workspace?: string }; shares?: string; run?: string; wait?: true };
+// `takeover`: the spawn's `Kata takeover:` line names `ref`, which moves to its delegate from the one that holds it.
+export type Reservation = { ref?: string; ticket?: boolean; title?: string; context?: string[]; blocked?: { ref: string; workspace?: string }; shares?: string; run?: string; wait?: true; takeover?: true };
 // What is held: each ref a delegate or a reservation works, with the group of its holder (none for an agent that is in none).
 export type Held = ReadonlyMap<string, string | undefined>;
-const ALREADY = (what: string, ref: string, wording: ToolWording) => `${what} ${ref} is already delegated. Wait for the agent that holds it, ${wording.ownItem ? `name another open item, or ${wording.ownItem}` : "or name another open item"}.`;
+const ALREADY = (what: string, ref: string, wording: ToolWording) => `${what} ${ref} is already delegated. Wait for the agent that holds it, ${wording.handOver?.(ref) ?? `hand it over to this spawn with a "Kata takeover: ${ref}" line`}, ${wording.ownItem ? `name another open item, or ${wording.ownItem}` : "or name another open item"}.`;
 const AMBIGUOUS = (spawn: string, targets: string[]) => new Refusal(`${spawn} names more than one ticket or plan item (${targets.join(", ")}). Name one ticket per task and split the work across tasks. To work one and cite the others for reading, write "task: <ref>" for that one as the spawn's only "task:" or "Kata task:" line; every other title and ref is then context only.`, targets);
 const keyOf = (t: Task): string => t.ticket ?? t.ref;
 // Marks a marker's key that no open item or ticket stands behind: a title no open item has, or a closed item.
@@ -159,6 +160,15 @@ export function spawnTargets(text: string, plan: Pick<Plan, "tasks" | "parent"> 
 		return { tasks: named, tickets: others };
 	};
 	const [own, context] = text.split(CONTEXT_PART);
+	// A takeover line in the spawn's own text decides alone, and every other title and ref is context. It names an open item (by ref, short id or its ticket) or a ticket.
+	const takeover = takeoverMarker(own);
+	if (takeover !== undefined) {
+		if (ignore.has(takeover)) return { tasks: [], tickets: [] };
+		const item = open.find(t => isIssue(takeover, t.ref) || shortIdOf(t.ref) === takeover || (!!t.ticket && isIssue(takeover, t.ticket)));
+		if (item) return { tasks: [item], tickets: [] };
+		const closed = plan.tasks.some(t => !OPEN.has(t.status) && isIssue(takeover, t.ref));
+		return { tasks: [], tickets: closed || isParent(takeover, plan.parent) ? [] : qualifiedRefs(takeover, projects).filter(ref => ref === takeover) };
+	}
 	const mentioned = (): { tasks: Task[]; tickets: string[] } => {
 		const parts = own.split(PART).map(part => part.trim().toLowerCase());
 		const exact = calledBy(parts);
@@ -188,7 +198,12 @@ const TWICE = (what: string, ref: string) => `Two tasks of this call name ${what
 export function resolveSpawn(text: string, plan: Pick<Plan, "tasks" | "parent" | "local"> & { former?: ReadonlySet<string> }, taken: Held, projects: ReadonlySet<string>, spawn: string, wording: ToolWording, ignore: ReadonlySet<string> = new Set(), shares?: (ref: string) => boolean, sameCall?: ReadonlySet<string>): Resolved {
 	const { tasks: named, tickets: others } = spawnTargets(text, plan, projects, ignore);
 	const targets = [...new Set([...named.map(keyOf), ...others])];
+	const takeover = takeoverMarker(text.split(CONTEXT_PART)[0]!);
+	if (takeover !== undefined && !targets.length) throw new Refusal(`${spawn} says "Kata takeover: ${takeover}", but that is no open plan item or ticket. Name one by its ref.`);
 	if (targets.length > 1) throw AMBIGUOUS(spawn, targets);
+	// The item a takeover moves is delegated already, so that alone is no refusal, and no group shares it.
+	const over = takeover === undefined ? {} : { takeover: true as const };
+	if (over.takeover) shares = undefined;
 	const contextOf = (key: string): { context?: string[] } => {
 		const context = qualifiedRefs(text, projects).filter(ref => !isIssue(ref, key) && !ignore.has(ref));
 		return context.length ? { context } : {};
@@ -203,10 +218,10 @@ export function resolveSpawn(text: string, plan: Pick<Plan, "tasks" | "parent" |
 		// A blocked item takes no one: its agent runs untracked and reports on it.
 		if (!task.holder && shares?.(task.ref)) return task.status === "blocked" ? (plan.local ? {} : { blocked: { ref: task.ref } }) : { shares: task.ref, title: task.content, ...contextOf(task.ref) };
 		if (sameCall?.has(task.ref)) throw new Refusal(TWICE("plan task", task.ref));
-		if (taken.has(task.ref) || task.delegated) throw new Refusal(ALREADY("Plan task", task.ref, wording), undefined, undefined, task.ref);
+		if (taken.has(task.ref) || (task.delegated && !over.takeover)) throw new Refusal(ALREADY("Plan task", task.ref, wording), undefined, undefined, task.ref);
 		if (task.holder) throw new Refusal(`${heldMessage(task.ref, task.holder)}; ${wording.takeOverFirst.includes("<ref>") ? `if that session crashed or was killed, ${takeoverClause(wording.takeOverFirst, task.ref)}` : `take it over first (${wording.takeOverFirst})`}. Then spawn again.`, undefined, undefined, task.ref);
 		if (task.status === "blocked") return plan.local ? {} : { blocked: { ref: task.ref } };
-		return plan.local ? { wait: true, ...contextOf(task.ref) } : { ref: task.ref, title: task.content, ...contextOf(task.ref) };
+		return plan.local ? { wait: true, ...contextOf(task.ref) } : { ref: task.ref, title: task.content, ...over, ...contextOf(task.ref) };
 	}
 	// Items naming one ticket share its ref, so the delegated one is the item whose text the prompt quotes,
 	// or the one item named (by title or by the ticket's ref).
@@ -219,7 +234,7 @@ export function resolveSpawn(text: string, plan: Pick<Plan, "tasks" | "parent" |
 	const siblings = plan.tasks.filter(t => t !== item && t.ticket === ticket && OPEN.has(t.status));
 	if (siblings.length) throw new Refusal(`${spawn} would delegate ${ticket}, but other open plan items name it (${siblings.map(t => `"${t.content}"`).join(", ")}). A delegate closes its whole ticket. Delegate the ticket only when no other open item names it, or plan the work as child issues (${wording.planUnder(ticket)}) and delegate one of those.`);
 	if (item?.status === "blocked") return { blocked: { ref: ticket } };
-	return { ref: ticket, ticket: true, title: item && itemTitle(item), ...contextOf(ticket) };
+	return { ref: ticket, ticket: true, title: item && itemTitle(item), ...over, ...contextOf(ticket) };
 }
 
 const wordsOf = (text: string): Set<string> => new Set(text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);

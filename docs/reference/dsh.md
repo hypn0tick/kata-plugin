@@ -96,6 +96,8 @@ A subagent from an external provider (`local: false`) runs its tools outside dsh
 
 A `Kata task: <title>` line in a subagent prompt creates or reuses a plan item and assigns it to that subagent when the lead has a plan, whatever other items and refs the prompt mentions.
 
+A line `Kata takeover: <ref>` (at the start of its own line) in a subagent prompt hands the open plan item or ticket `<ref>` from the subagent that holds it to the new one, for a lead that replaces a subagent whose context is full. Only the lead's own spawn is read for it, never a subagent's. The item moves when the new subagent is assigned: from then on the old one's reports are comments on the issue, and its end (completed, failed or stopped) changes nothing on the item. The line decides what the spawn works, whatever else its text mentions, and a ref that is no open item or ticket refuses the spawn. The refusal of an already delegated item names the line.
+
 ## Shell
 
 A `bash` call is read in the folder it runs in: its `workdir`, set against the folder dsh has the session in now, which a move of the session changes. A call dsh runs on another machine is judged as one in the lead's first folder, whatever its `workdir`; an absolute path there, a file tool's or one in the command, is taken as a path on this machine. A test run there is recorded without a folder, so a close may cite it with any. When the folder dsh moved the session to no longer exists, a call is read in the session's first folder, to which the stock `bash` goes back; a persistent shell that is already running stays where it was.

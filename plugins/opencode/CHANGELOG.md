@@ -13,6 +13,10 @@ All notable changes to `@dangerboi/kata-opencode` are listed here. The format fo
   - Completing an item in `todowrite` that closes an issue with open steps still closes it, and names them.
   - A subagent's `kata_checklist` call gets its teammate, as its other Kata writes do.
 
+#### Delegates
+
+- The lead can hand a delegated item to a successor: a `Kata takeover: <ref>` line in a spawn's text takes it from the subagent that holds it. The old subagent's reports then become comments on the issue and its end changes nothing on the item. The `already delegated` refusal names the line.
+
 ### Changed
 
 #### Plans

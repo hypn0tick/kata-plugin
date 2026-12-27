@@ -56,7 +56,9 @@ const render = (answer: Record<string, unknown> | undefined): string | undefined
 const inputOf = asObject(event.tool_input);
 // A lead spawn's child is `/root/<task_name>` (Codex's AgentPath::ROOT).
 const leadSpawnPath = (taskName: string) => `/root/${taskName}`;
-// The plan item a spawn's task_name names, as the text its child starts with: the item's ref, a `Kata task:` line for a name that names none (unless untracked spawns are off), or empty when Kata
+// A `task_name` of `takeover_` (`takeover2_`, ... for a later one of the same item) before an item's encoded ref takes that item over from the delegate that holds it: Codex's spawns are read for no `Kata takeover:` line.
+const TAKEOVER_NAME = /^takeover\d*_(.+)$/;
+// The plan item a spawn's task_name names, as the text its child starts with: the item's ref, a takeover of it, a `Kata task:` line for a name that names none (unless untracked spawns are off), or empty when Kata
 // could not give the plan or the child gets no item. Undefined when reading the plan failed. `startsChild`: the spawn's own hook, which tells the core a child starts.
 async function spawnTextFor(root: KataCore, ctx: HostContext, taskName: string, startsChild: boolean): Promise<string | undefined> {
   // A plan Kata could not give is not an empty one: a name that matches no item of it may still be one, so the spawn makes no item and runs untracked.
@@ -64,9 +66,12 @@ async function spawnTextFor(root: KataCore, ctx: HostContext, taskName: string, 
     const plan = (await root.todo.apply(ctx, "view", {}, { quiet: true }))?.view;
     const known = !!plan && "phases" in plan && !plan.local && (await root.session.beforePrompt(ctx, { contract: false, inbox: false })).sections.plan !== undefined;
     // The view gives a ticket item by its ticket's ref.
-    const matches = (plan && "phases" in plan ? plan.phases : []).flatMap(phase => phase.tasks).filter(item => item.ref.replace(/[^a-z0-9]/g, "_") === taskName);
+    const items = (plan && "phases" in plan ? plan.phases : []).flatMap(phase => phase.tasks);
+    const named = (name: string) => items.filter(item => item.ref.replace(/[^a-z0-9]/g, "_") === name);
+    const matches = named(taskName), handed = matches.length ? undefined : TAKEOVER_NAME.exec(taskName)?.[1];
+    const taken = handed === undefined ? undefined : named(handed).find(item => OPEN.has(item.status));
     // A closed item is named to no one. A name that names no item becomes a `Kata task:` line, which the core turns into an item of that title when the child starts.
-    const text = known ? matches.length ? codexSpawnText(matches.filter(item => OPEN.has(item.status)).map(item => item.ref)) || taskName : trackFreeSpawns() ? `Kata task: ${taskName}` : "" : "";
+    const text = known ? taken ? `Kata takeover: ${taken.ref}` : matches.length ? codexSpawnText(matches.filter(item => OPEN.has(item.status)).map(item => item.ref)) || taskName : trackFreeSpawns() ? `Kata task: ${taskName}` : "" : "";
     if (startsChild) await root.tools.call(ctx, { startsChild: true });
     return text;
   } catch { return undefined; }

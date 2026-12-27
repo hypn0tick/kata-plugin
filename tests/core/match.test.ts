@@ -485,7 +485,7 @@ test("the refusal of a held item offers a Kata task line only where a delegate's
   const tasks = [task("p#aaaa", "Triage the inbox")];
   const message = (wording: typeof TODO_WORDING) => refusal(() => resolveSpawn("Work p#aaaa", { tasks }, held, P, "The task", wording)).message;
   expect(message(TODO_WORDING)).toContain('"Kata task: <title>"');
-  expect(message({ ...TODO_WORDING, ownItem: undefined })).toBe("Plan task p#aaaa is already delegated. Wait for the agent that holds it, or name another open item.");
+  expect(message({ ...TODO_WORDING, ownItem: undefined })).toBe("Plan task p#aaaa is already delegated. Wait for the agent that holds it, hand it over to this spawn with a \"Kata takeover: p#aaaa\" line, or name another open item.");
 });
 
 // What a core knows: the list as read, and the names it listed earlier or its plan holds.

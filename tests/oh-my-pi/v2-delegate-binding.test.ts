@@ -822,3 +822,22 @@ test("a plan task a delegate holds still blocks the next phase's new task, and t
   await kata(["close", ref, "--done", "--message", message, "--test", "delegate verification", "--json"]);
   expect(await ready()).toEqual(expect.arrayContaining(["Held dependant", "Late dependant"]));
 });
+
+test("a takeover line moves a delegated item only when the lead spawns with it", async () => {
+  const lead = host(); await lead.event("session_start");
+  const parent = await lead.init(["Handover by omp"]);
+  const worked = `v2test#${(await show(parent)).children[0].short_id}`;
+  await spawnCall(lead, "holder", "Handover by omp");
+  const sessionFile = `${scratch}/holder.jsonl`;
+  await lead.emit("task:subagent:lifecycle", { id: "holder", status: "started", sessionFile, parentToolCallId: "holder", index: 0 });
+  await eventually(() => issueBoundTo(worked), "holder");
+  const input = { task: `Carry on.\nKata takeover: ${worked}` };
+  const holder = host({ sessionFile, agent: { kind: "sub", id: "holder", parentId: lead.ctx.agent.id } });
+  await holder.event("session_start");
+  await holder.event("tool_call", { toolName: "task", toolCallId: "nested", input });
+  await holder.emit("task:subagent:lifecycle", { id: "nested", status: "started", sessionFile: `${scratch}/nested.jsonl`, parentToolCallId: "nested", index: 0 });
+  expect(await issueBoundTo(worked)).toBe("holder");
+  expect(await lead.event("tool_call", { toolName: "task", toolCallId: "successor", input })).toBeUndefined();
+  await lead.emit("task:subagent:lifecycle", { id: "successor", status: "started", sessionFile: `${scratch}/successor.jsonl`, parentToolCallId: "successor", index: 0 });
+  await eventually(() => issueBoundTo(worked), "successor");
+});

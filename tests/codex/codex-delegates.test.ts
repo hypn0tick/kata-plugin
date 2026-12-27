@@ -191,6 +191,18 @@ test("Codex lets a spawn Codex rejected be retried, and refuses an item a starte
   } finally { f.close(); }
 });
 
+test("Codex hands a held item over to a spawn whose task_name is its takeover", { timeout: 60000 }, async () => {
+  const f = await freeSpawnLead(real, "takeover-real");
+  const ref = f.refOf("Count the files takeover-real"), slug = ref.replace(/[^a-z0-9]/g, "_");
+  f.spawn("c1", slug);
+  f.start("held-1", slug);
+  const refused = JSON.parse(f.spawn("c2", slug).stdout).hookSpecificOutput;
+  expect(refused.permissionDecisionReason).toContain(`"takeover_${slug}"`);
+  expect(f.spawn("c3", `takeover_${slug}`).stdout).toBe("");
+  expect(contextOf(f.start("held-3", `takeover_${slug}`).stdout)).toContain(ref);
+  expect(JSON.parse(await f.show(ref)).issue.metadata["codex.subagent_id"]).toBe("held-3");
+});
+
 test("Codex includes a due inbox change in a blocking Stop reason", { timeout: 20000 }, () => {
   const f = planFixture("stop-inbox-lead");
   try {

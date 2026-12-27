@@ -63,6 +63,10 @@ export interface DelegateRecord {
 	lostExit?: true;
 	// Its `report` is the host's wording of how a turn ended (a stop with no answer), not the agent's own text: it is no work.
 	reportSynthetic?: true;
+	// Its spawn's `Kata takeover:` line: the assignment moves the item from the delegate that holds it.
+	takeover?: true;
+	// Another spawn took its item over, with that delegate's teammate: nothing of this one changes the item again, and its reports are comments on `waitsOn`.
+	handedTo?: string;
 	// Its `Kata task:` line was answered (told to the lead, or the item bound, blocked or taken), so the exit does not advise a marker line again.
 	markerTold?: true;
 	sessionId: string;
@@ -186,7 +190,7 @@ export type SavedDelegate = Omit<DelegateRecord, "text">;
 
 // What a later run of a finished delegate goes on with: the issue it was assigned, or the issue its report went on (the plan parent, or the blocked item it named). A
 // finished record without either has nothing in Kata to resume, so it is not saved, unless the lead is still owed its line (see `saved`), and a later run starts a new record.
-export const resumable = (r: SavedDelegate): boolean => !!((r.ref && r.binding) || r.reportedOn || r.blockedOn);
+export const resumable = (r: SavedDelegate): boolean => !!((r.ref && r.binding) || r.reportedOn || r.blockedOn || r.handedTo);
 
 // A record with no assignment that exited with a report not posted yet (no `reportedOn`: Kata, or the lead's plan parent, was not available when it stopped): the report waits in the record, which a later bind posts.
 const unposted = (r: Pick<DelegateRecord, "state" | "exited" | "report" | "earlier" | "reportedOn" | "refused">): boolean => (r.state === "untracked" || r.state === "failed" || r.state === "started") && !!r.exited && !r.reportedOn && (!r.refused || !!r.refused.targets?.length) && !!(r.report || owesPost(r));
@@ -202,7 +206,7 @@ export const owesWork = (r: Pick<DelegateRecord, "state" | "exited" | "binding" 
 export const savedForm = ({ text: _text, ...r }: DelegateRecord): SavedDelegate[] => {
 	const owesLine = (!!r.unnamed && !r.unnamed.told) || (!!r.failure && !r.failure.told && !r.ranTool);
 	// `earlier`: answers still to be posted, on a record whose exit was taken back or whose post failed.
-	if (!FINAL.has(r.state)) return owesWork(r) || r.earlier || r.itemDue || owesLine ? [r] : [];
+	if (!FINAL.has(r.state)) return owesWork(r) || r.earlier || r.itemDue || r.handedTo || owesLine ? [r] : [];
 	const { report: _report, reportEnd: _reportEnd, sent: _sent, restore: _restore, error: _error, ...ended } = r;
 	return resumable(r) || owesLine || r.earlier ? [ended] : [];
 };

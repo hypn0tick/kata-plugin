@@ -31,6 +31,10 @@ _Avoid_: secondary target, related issue
 A line `Kata task: <title>` in a delegate's task text, which makes a plan item of that title (unless an open item has it) and binds the delegate to it.
 _Avoid_: spawn item
 
+**Takeover marker**:
+A line `Kata takeover: <ref>` in the task text of a lead's spawn (on Codex, a `takeover_<ref>` `task_name`), which moves the item from the delegate that holds it to the new one. The old delegate then only comments on the issue.
+_Avoid_: reassignment line
+
 **Untracked delegate**:
 (On Claude Code a Workflow agent is tracked by default through an item made from its label, even when it names only the plan parent, unless it says `Kata: untracked` or `workflowItems` is off.) A delegate with no assignment, because its task named no plan task it could take and no ticket, or (a pi child) the plugin refused its assignment; the lead tracks its work. When it exits with a report, the plugin posts the report as a comment on the plan parent, with no issue and no close of its own (when its task named a blocked item, which it is not assigned, the report goes on that item's issue instead, the ticket for a ticket item); a refused pi child's report is not posted there, and goes on the tickets or plan items it named when it named several, or on the one another agent already had. When its task text named nothing (naming the plan parent counts as naming something), the lead is told so, on Claude Code in the spawn's own result and elsewhere in its next todo result after the exit, and the line names the open plan item the text most resembles when the match is strong, as advice only.
 

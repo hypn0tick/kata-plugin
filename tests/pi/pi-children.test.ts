@@ -495,6 +495,31 @@ test("a pi child's closed task is released from pi's key and from omp's, and a t
   expect(metadata["claude-code.subagent_id"]).toBe("cc-agent");
 });
 
+test("a pi child that takes an item over releases pi's key and omp's from the one that held it, and works it", async () => {
+  const parent = await host(); await parent.event("session_start", { reason: "startup" });
+  const ref = await parent.init(["Implement takeover fixture", "Write takeover tests"]);
+  const marker = process.env.KATA_PI_PARENT!;
+  const work = async (prompt: string) => {
+    process.env.KATA_PI_PARENT = marker;
+    const child = await childOf();
+    await child.event("before_agent_start", { prompt, systemPromptOptions: { sections: {} } });
+    await child.event("tool_call", { toolName: "bash", input: { command: "ls" } });
+    return child;
+  };
+  const first = await work("Write takeover tests");
+  leaveChild();
+  const task = (await show(ref)).children.find((c: any) => c.title === "Write takeover tests"), taskRef = `pitest#${task.short_id}`;
+  // omp's adapter sees the same child, so the item is held under its key too.
+  await kata(["meta", "set", taskRef, OMP_KEYS.subagent, "omp-worker", "--json"]);
+  const second = await work(`Finish the tests.\nKata takeover: ${taskRef}`);
+  const metadata = (await show(taskRef)).issue.metadata;
+  expect(metadata[PI_KEYS.subagent]).toBe(second.sid);
+  expect(metadata[OMP_KEYS.subagent]).toBeUndefined();
+  await second.event("session_shutdown"); leaveChild();
+  await first.event("session_shutdown"); leaveChild();
+  await parent.event("session_shutdown", { reason: "quit" });
+});
+
 test("children run on the parent's model and thinking level unless given their own", async () => {
   const zai = { provider: "zai", id: "glm-5.3" };
   const parent = await host({ model: zai, thinking: "high" }); await parent.event("session_start", { reason: "startup" });
@@ -1120,7 +1145,7 @@ test("a lead refuses a pi-subagents call whose task names a plan item an earlier
   expect(refused.block).toBe(true);
   expect(refused.reason).toContain("already delegated");
   // A pi child's Kata task line makes no item, so the refusal does not offer one.
-  expect(refused.reason).toContain("Wait for the agent that holds it, or name another open item.");
+  expect(refused.reason).toMatch(/Wait for the agent that holds it, hand it over to this spawn with a "Kata takeover: \S+" line, or name another open item\./);
   expect(refused.reason).not.toContain("Kata task:");
   const parallel: any = { workflow: "parallel", args: { tasks: [{ agent: "a", task: "Complete Free subagent task" }, { agent: "b", task: "Complete Held subagent task" }] } };
   expect((await lead.event("tool_call", { toolName: "subagent", toolCallId: "held-2", input: parallel })).block).toBe(true);

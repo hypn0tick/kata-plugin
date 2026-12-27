@@ -37,6 +37,8 @@ export interface ToolWording {
 	takeOverFirst: string;
 	// A clause: how a spawn whose item is held gets one of its own, when the host's delegates can (a `Kata task:` line makes the item); absent when they cannot.
 	ownItem?: string;
+	// A clause: how a spawn takes the held item `ref` over, for a host whose spawns are not read for a `Kata takeover: <ref>` line; absent: that line.
+	handOver?(ref: string): string;
 	planUnder(ticket: string): string;
 	// What the host calls its own todo list in the notes and comments the core writes when it mirrors that list.
 	list: string;

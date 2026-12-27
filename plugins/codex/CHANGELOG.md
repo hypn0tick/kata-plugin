@@ -12,6 +12,10 @@
 - The plan shows the Kata checklist of its items (`kata checklist`, Kata 0.29.0): `steps 1/3` below each open item, and the open steps below the item in progress that the session works itself. Thanks to @salmonumbrella ([#875](https://github.com/Dangerboi/kata-plugin/issues/875)).
   - A subagent's `kata_checklist` call gets its teammate, as its other Kata writes do.
 
+#### Delegates
+
+- The lead can hand a delegated item to a successor: a spawn whose `task_name` is `takeover_` before the item's encoded ref takes it from the subagent that holds it. The old subagent's reports then become comments on the issue and its end changes nothing on the item. The `already delegated` refusal names the `task_name`.
+
 ### Changed
 
 #### Plans

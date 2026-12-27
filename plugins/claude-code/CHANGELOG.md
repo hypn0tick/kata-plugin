@@ -14,6 +14,10 @@ All notable changes to the `kata-cc` Claude Code plugin are listed here. The for
   - A subagent's `kata_checklist` call gets its teammate, as its other Kata writes do.
 - `todo` has two new ops for the checklist inside an item: `step` adds steps and `tick` marks them done (Kata 0.29.0). Without `task` they mean the item in progress. Thanks to @salmonumbrella ([#875](https://github.com/Dangerboi/kata-plugin/issues/875)).
 
+#### Delegates
+
+- The lead can hand a delegated item to a successor: a `Kata takeover: <ref>` line in a spawn's text takes it from the subagent that holds it. The old subagent's reports then become comments on the issue and its end changes nothing on the item. The `already delegated` refusal names the line.
+
 ### Changed
 
 #### Plans

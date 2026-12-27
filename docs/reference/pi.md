@@ -73,6 +73,8 @@ With Kata 0.29.0 or later, `step` adds the texts in `items` to an item's checkli
 
 A `Kata task: <title>` line in a pi child's prompt makes no item: the child's core reads the lead's plan, not its own. A line naming an open item binds it; with a new title the child runs untracked, whatever else the prompt mentions. For the same reason the refusal of a child whose item or ticket is already delegated advises only to wait for the holder or name another open item.
 
+A line `Kata takeover: <ref>` (at the start of its own line) in a child's prompt hands the open plan item or ticket `<ref>` from the subagent that holds it to the new child. The old child's reports are then comments on the issue, and its end changes nothing on the item. Only the lead's own launch is read for it.
+
 A `/todo` with no subcommand shows the plan to the person only (`ctx.ui.notify`), as `/kata` does; the model never sees it, and a refused or failed `/todo` answers the same way. A `/todo` subcommand that changes the plan sends one `kata.todo.command` message, which the model reads, and that message counts as the plan's delivery: the next prompt carries no `kata_todo` section unless the plan changed again after it.
 
 While a task is delegated (to a child pi process or a subagent), the plugin reads Kata before it builds the `kata_todo` section, so a task a child closed shows as done. The prompt waits for that read at most 250 ms; a read that fails or runs out sends no `kata_todo` section that turn, rather than one from memory that may still show the task as delegated.

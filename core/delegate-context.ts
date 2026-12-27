@@ -17,8 +17,8 @@ const planParentLine = (ref: string) => `${ref} is the lead's plan parent: read 
 // `run` is what stands in front of `notify`: nothing under an assignment's "Run Kata as", else the Kata command with the teammate.
 const inboxLine = (address: string | undefined, run = "") => address ? ` Your Kata inbox is ${address}; requests sent there reach you. Clear a handled one: ${run}notify <issue> --to ${quoteIfNeeded(address, /^[\w.@\/:-]+$/)} --clear` : "";
 
-export function waitingDelegateContext(name: string, ref: string, executable: string, teammate: string, inbox?: string): string {
-	return `You are subagent ${name}. Kata issue ${ref} is not this run's to change (it is blocked or waits on a PR, or the session that assigned it was left): do not claim, close or edit it${inbox ? " (clearing a request in your inbox is allowed)" : ""}. Reading Kata is fine. Answer in your reply; it is added to the issue as a comment.${inboxLine(inbox, `${quote(executable)} --teammate ${quote(teammate)} `)}`;
+export function waitingDelegateContext(name: string, ref: string, executable: string, teammate: string, inbox?: string, handed?: boolean): string {
+	return `You are subagent ${name}. Kata issue ${ref} is not this run's to change (${handed ? "the lead handed it to another subagent" : "it is blocked or waits on a PR, or the session that assigned it was left"}): do not claim, close or edit it${inbox ? " (clearing a request in your inbox is allowed)" : ""}. Reading Kata is fine. Answer in your reply; it is added to the issue as a comment.${inboxLine(inbox, `${quote(executable)} --teammate ${quote(teammate)} `)}`;
 }
 
 export function untrackedDelegateContext(name: string, executable: string, teammate: string, options: { inbox?: string; parent?: string } = {}): string {

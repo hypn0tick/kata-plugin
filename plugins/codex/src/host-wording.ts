@@ -13,6 +13,7 @@ const PR_EXCEPTION = prException("step", "send the step completed");
 export const wordingFor = (trackFree: () => boolean): ToolWording => ({
 	...OWN_LIST_WORDING,
 	ownItem: undefined,
+	handOver: ref => `hand it over to this spawn with the \`task_name\` "takeover_${ref.replace(/[^a-z0-9]/g, "_")}"`,
 	tool: "update_plan",
 	plan: "Use update_plan.",
 	planFirst: "Call update_plan first.",

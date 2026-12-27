@@ -418,7 +418,9 @@ export function renameRefs<T>(value: T, moved: (ref: string) => string): T {
 // The metadata a delegate's issue carries under the host's namespace: the subagent that holds it, the id its own session has in AgentsView and, for a host that observes its delegates, their run state and parent agent. Hosts name keys of another namespace through it too.
 export const delegateKeys = (namespace: string) => ({
 	subagent: `${namespace}.subagent_id`, archive: `${namespace}.delegate_session_id`,
-	teammates: `${namespace}.delegate_teammates`, status: `${namespace}.status`, parentAgent: `${namespace}.parent_agent_id`,
+	teammates: `${namespace}.delegate_teammates`, status: `${namespace}.status`,
+	// The teammates whose item another delegate took over: their own end changes nothing on it.
+	handedFrom: `${namespace}.handed_from`, parentAgent: `${namespace}.parent_agent_id`,
 	name: `${namespace}.subagent_name`, run: `${namespace}.workflow_run`, runAgent: `${namespace}.workflow_agent`, workflowName: `${namespace}.workflow_name`,
 });
 // Every evidence type Kata's `close` takes. `field`: where the type's value sits on a recorded evidence item (a list for paths).

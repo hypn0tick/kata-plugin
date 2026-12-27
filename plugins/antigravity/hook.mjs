@@ -1098,6 +1098,10 @@ function taskMarker(text) {
   return TASK_LINE.exec(text)?.[1];
 }
 var taskMarkers = (text) => [...text.matchAll(new RegExp(TASK_LINE, "gm"))].map((match) => match[1]);
+var TAKEOVER_LINE = /^[ \t]*Kata takeover:[ \t]*[*_`]*#?([^\s*`]+?)[*_`]*[ \t]*\r?$/m;
+function takeoverMarker(text) {
+  return TAKEOVER_LINE.exec(text)?.[1];
+}
 
 // core/status.ts
 var OPEN = new Set(["pending", "in_progress", "blocked"]);
@@ -1556,6 +1560,7 @@ var delegateKeys = (namespace) => ({
   archive: `${namespace}.delegate_session_id`,
   teammates: `${namespace}.delegate_teammates`,
   status: `${namespace}.status`,
+  handedFrom: `${namespace}.handed_from`,
   parentAgent: `${namespace}.parent_agent_id`,
   name: `${namespace}.subagent_name`,
   run: `${namespace}.workflow_run`,
@@ -6908,14 +6913,14 @@ function createSessionInbox(e) {
 // core/delegate-record.ts
 var FINAL = new Set(["handed-back", "settled", "recorded"]);
 var isUntracked = (r) => r?.state === "untracked" || r?.state === "recorded";
-var resumable = (r) => !!(r.ref && r.binding || r.reportedOn || r.blockedOn);
+var resumable = (r) => !!(r.ref && r.binding || r.reportedOn || r.blockedOn || r.handedTo);
 var unposted = (r) => (r.state === "untracked" || r.state === "failed" || r.state === "started") && !!r.exited && !r.reportedOn && (!r.refused || !!r.refused.targets?.length) && !!(r.report || owesPost(r));
 var owesPost = (r) => !!r.earlier?.some((e) => !e.refused);
 var owesWork = (r) => owesPost(r) || !FINAL.has(r.state) && !!(r.binding || r.reportedOn || unposted(r));
 var savedForm = ({ text: _text, ...r }) => {
   const owesLine = !!r.unnamed && !r.unnamed.told || !!r.failure && !r.failure.told && !r.ranTool;
   if (!FINAL.has(r.state))
-    return owesWork(r) || r.earlier || r.itemDue || owesLine ? [r] : [];
+    return owesWork(r) || r.earlier || r.itemDue || r.handedTo || owesLine ? [r] : [];
   const { report: _report, reportEnd: _reportEnd, sent: _sent, restore: _restore, error: _error, ...ended } = r;
   return resumable(r) || owesLine || r.earlier ? [ended] : [];
 };
@@ -6940,8 +6945,8 @@ When verified, close it: close ${quote(ref)} --done --message '<${PROOF_MIN}+ ch
 }
 var planParentLine = (ref) => `${ref} is the lead's plan parent: read it, don't close it; the lead closes it.`;
 var inboxLine = (address, run = "") => address ? ` Your Kata inbox is ${address}; requests sent there reach you. Clear a handled one: ${run}notify <issue> --to ${quoteIfNeeded(address, /^[\w.@\/:-]+$/)} --clear` : "";
-function waitingDelegateContext(name, ref, executable, teammate, inbox) {
-  return `You are subagent ${name}. Kata issue ${ref} is not this run's to change (it is blocked or waits on a PR, or the session that assigned it was left): do not claim, close or edit it${inbox ? " (clearing a request in your inbox is allowed)" : ""}. Reading Kata is fine. Answer in your reply; it is added to the issue as a comment.${inboxLine(inbox, `${quote(executable)} --teammate ${quote(teammate)} `)}`;
+function waitingDelegateContext(name, ref, executable, teammate, inbox, handed) {
+  return `You are subagent ${name}. Kata issue ${ref} is not this run's to change (${handed ? "the lead handed it to another subagent" : "it is blocked or waits on a PR, or the session that assigned it was left"}): do not claim, close or edit it${inbox ? " (clearing a request in your inbox is allowed)" : ""}. Reading Kata is fine. Answer in your reply; it is added to the issue as a comment.${inboxLine(inbox, `${quote(executable)} --teammate ${quote(teammate)} `)}`;
 }
 function untrackedDelegateContext(name, executable, teammate, options = {}) {
   const issue = options.parent ? planParentLine(options.parent) : "you have no Kata issue.";
@@ -7010,7 +7015,7 @@ class Refusal extends Error {
   }
 }
 var refusedOf = ({ targets, taken }) => taken ? { targets: [taken], taken: true } : targets && { targets };
-var ALREADY = (what, ref, wording) => `${what} ${ref} is already delegated. Wait for the agent that holds it, ${wording.ownItem ? `name another open item, or ${wording.ownItem}` : "or name another open item"}.`;
+var ALREADY = (what, ref, wording) => `${what} ${ref} is already delegated. Wait for the agent that holds it, ${wording.handOver?.(ref) ?? `hand it over to this spawn with a "Kata takeover: ${ref}" line`}, ${wording.ownItem ? `name another open item, or ${wording.ownItem}` : "or name another open item"}.`;
 var AMBIGUOUS = (spawn, targets) => new Refusal(`${spawn} names more than one ticket or plan item (${targets.join(", ")}). Name one ticket per task and split the work across tasks. To work one and cite the others for reading, write "task: <ref>" for that one as the spawn's only "task:" or "Kata task:" line; every other title and ref is then context only.`, targets);
 var keyOf = (t) => t.ticket ?? t.ref;
 var UNBOUND = "\x00";
@@ -7074,6 +7079,16 @@ function spawnTargets(text, plan, projects, ignore = new Set) {
     return { tasks: named, tickets: others };
   };
   const [own, context] = text.split(CONTEXT_PART);
+  const takeover = takeoverMarker(own);
+  if (takeover !== undefined) {
+    if (ignore.has(takeover))
+      return { tasks: [], tickets: [] };
+    const item = open.find((t) => isIssue(takeover, t.ref) || shortIdOf(t.ref) === takeover || !!t.ticket && isIssue(takeover, t.ticket));
+    if (item)
+      return { tasks: [item], tickets: [] };
+    const closed = plan.tasks.some((t) => !OPEN.has(t.status) && isIssue(takeover, t.ref));
+    return { tasks: [], tickets: closed || isParent(takeover, plan.parent) ? [] : qualifiedRefs(takeover, projects).filter((ref) => ref === takeover) };
+  }
   const mentioned = () => {
     const parts = own.split(PART).map((part) => part.trim().toLowerCase());
     const exact = calledBy(parts);
@@ -7101,8 +7116,14 @@ var TWICE = (what, ref) => `Two tasks of this call name ${what} ${ref}. Give an 
 function resolveSpawn(text, plan, taken, projects, spawn, wording, ignore = new Set, shares, sameCall) {
   const { tasks: named, tickets: others } = spawnTargets(text, plan, projects, ignore);
   const targets = [...new Set([...named.map(keyOf), ...others])];
+  const takeover = takeoverMarker(text.split(CONTEXT_PART)[0]);
+  if (takeover !== undefined && !targets.length)
+    throw new Refusal(`${spawn} says "Kata takeover: ${takeover}", but that is no open plan item or ticket. Name one by its ref.`);
   if (targets.length > 1)
     throw AMBIGUOUS(spawn, targets);
+  const over = takeover === undefined ? {} : { takeover: true };
+  if (over.takeover)
+    shares = undefined;
   const contextOf = (key) => {
     const context = qualifiedRefs(text, projects).filter((ref) => !isIssue(ref, key) && !ignore.has(ref));
     return context.length ? { context } : {};
@@ -7116,13 +7137,13 @@ function resolveSpawn(text, plan, taken, projects, spawn, wording, ignore = new 
       return task.status === "blocked" ? plan.local ? {} : { blocked: { ref: task.ref } } : { shares: task.ref, title: task.content, ...contextOf(task.ref) };
     if (sameCall?.has(task.ref))
       throw new Refusal(TWICE("plan task", task.ref));
-    if (taken.has(task.ref) || task.delegated)
+    if (taken.has(task.ref) || task.delegated && !over.takeover)
       throw new Refusal(ALREADY("Plan task", task.ref, wording), undefined, undefined, task.ref);
     if (task.holder)
       throw new Refusal(`${heldMessage(task.ref, task.holder)}; ${wording.takeOverFirst.includes("<ref>") ? `if that session crashed or was killed, ${takeoverClause(wording.takeOverFirst, task.ref)}` : `take it over first (${wording.takeOverFirst})`}. Then spawn again.`, undefined, undefined, task.ref);
     if (task.status === "blocked")
       return plan.local ? {} : { blocked: { ref: task.ref } };
-    return plan.local ? { wait: true, ...contextOf(task.ref) } : { ref: task.ref, title: task.content, ...contextOf(task.ref) };
+    return plan.local ? { wait: true, ...contextOf(task.ref) } : { ref: task.ref, title: task.content, ...over, ...contextOf(task.ref) };
   }
   const item = named.find((t) => text.toLowerCase().includes(t.content.toLowerCase())) ?? (named.length === 1 ? named[0] : undefined);
   if (taken.has(ticket) && !others[0] && item && shares?.(ticket))
@@ -7136,7 +7157,7 @@ function resolveSpawn(text, plan, taken, projects, spawn, wording, ignore = new 
     throw new Refusal(`${spawn} would delegate ${ticket}, but other open plan items name it (${siblings.map((t) => `"${t.content}"`).join(", ")}). A delegate closes its whole ticket. Delegate the ticket only when no other open item names it, or plan the work as child issues (${wording.planUnder(ticket)}) and delegate one of those.`);
   if (item?.status === "blocked")
     return { blocked: { ref: ticket } };
-  return { ref: ticket, ticket: true, title: item && itemTitle(item), ...contextOf(ticket) };
+  return { ref: ticket, ticket: true, title: item && itemTitle(item), ...over, ...contextOf(ticket) };
 }
 var wordsOf = (text) => new Set(text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);
 function resemblingItem(tasks, text, { skip, local } = {}) {
@@ -7235,6 +7256,7 @@ function createDelegates(env) {
   const unfinished = () => env.store.records().filter((r) => !FINAL.has(r.state));
   const undecided = (r) => !r.exited && (r.state === "started" || r.state === "failed");
   const holding = (r, issue) => issue.metadata?.[keySubagent] === r.id && (issue.metadata?.[keySession] ?? r.leadSessionId) === r.leadSessionId;
+  const delegatedHere = (issue, lead) => !!issue.metadata?.[keySubagent] && (issue.metadata[keySession] ?? lead) === lead;
   const reservations = new Map;
   const pendingCalls = new Map;
   const unreplayed = new Set;
@@ -7298,6 +7320,13 @@ function createDelegates(env) {
   async function reserve(job, found, which, workspace, leadTeammate, leadImplicit, leadSession, text) {
     if (!found.ticket)
       return;
+    if (found.takeover) {
+      const { issue } = await env.kata.show(job, found.ref, workspace);
+      if (issue.status === "open" && delegatedHere(issue, leadSession ?? env.sessionId())) {
+        found.title ??= issue.title;
+        return;
+      }
+    }
     let ticket;
     try {
       ticket = await env.guard.owned(job, found.ref, workspace, { mayClaim: "check", who: { ...leadTeammate === undefined ? undefined : { teammate: leadTeammate }, ...leadImplicit ? { implicit: true } : {}, ticket: true } });
@@ -7314,16 +7343,22 @@ function createDelegates(env) {
   const missing = new Set;
   async function resolveChecked(job, text, src, held, projects, which, leadTeammate, leadImplicit, leadSession, unresolved, run, sameCall) {
     const ignore = new Set, present = new Set;
+    const over = takeoverMarker(text.split(CONTEXT_PART)[0]) !== undefined;
+    const holdsOne = (ref) => unfinished().some((r) => {
+      const own = refOf(r);
+      return !!own && sameRef(own, ref);
+    });
+    const against = over ? new Map([...held].filter(([ref]) => !holdsOne(ref))) : held;
     for (;; ) {
       let found;
       try {
-        found = resolveSpawn(text, src, held, projects, which, env.wording, ignore, env.workflow && run !== undefined ? (ref) => held.get(ref) === run : undefined, sameCall);
+        found = resolveSpawn(text, src, against, projects, which, env.wording, ignore, env.workflow && run !== undefined ? (ref) => held.get(ref) === run : undefined, sameCall);
         if (found.ticket && found.ref)
           await reserve(job, found, which, src.workspace, leadTeammate, leadImplicit, leadSession, text);
       } catch (error) {
         if (!(error instanceof Refusal))
           throw error;
-        const marked = taskMarker(text);
+        const marked = over ? undefined : taskMarker(text);
         const own = marked === undefined ? undefined : src.tasks.find((t) => !t.ticket && OPEN.has(t.status) && itemTitle(t).trim().toLowerCase() === marked.trim().toLowerCase());
         if (own && error.missing === undefined && !error.targets && citesIssue(error.message, own.ref)) {
           for (const ref of ignore) {
@@ -7558,6 +7593,40 @@ function createDelegates(env) {
     r.markerTold = undefined;
     return made.ref;
   }
+  function supersede(job, r, to, ref, workspace) {
+    r.handedTo = to;
+    r.waitsOn = { ref, workspace };
+    Object.assign(r, { leftFlag: undefined, owedFlag: undefined, restore: undefined, itemDue: undefined, takeover: undefined });
+    if (r.posted)
+      r.report = undefined;
+    if (!FINAL.has(r.state))
+      r.state = "untracked";
+    save(job, r);
+  }
+  const listOf = (value) => String(value ?? "").split(",").filter(Boolean);
+  async function handOver(job, r, ref, cwd, issue) {
+    const old = [...env.store.records(), ...env.store.left?.() ?? []].filter((o) => o !== r && o.leadSessionId === r.leadSessionId && [o.ref, o.planRef].some((held) => !!held && sameRef(held, ref)));
+    const holds = issue.metadata?.[keySubagent] !== r.id && delegatedHere(issue, r.leadSessionId);
+    const from = new Set(old.map((o) => o.teammate));
+    if (holds)
+      from.add(teammateOf(issue));
+    for (const none of [r.teammate, r.leadTeammate, ""])
+      from.delete(none);
+    for (const key of [keys.handedFrom, keys.teammates]) {
+      const known = listOf(issue.metadata?.[key]), all = [...new Set([...known, ...from])];
+      if (all.length > known.length)
+        await env.kata.run(job, ["meta", "set", ref, key, "--", all.join(",")], cwd);
+    }
+    if (holds) {
+      const current = (await env.kata.show(job, ref, cwd)).issue;
+      await releaseTeammate(job, ref, cwd, current, { from: teammateOf(current), to: r.leadTeammate || undefined, status: "pending" });
+      for (const key of [...RELEASED, ...env.host.alsoHeldBy ?? []])
+        if (current.metadata?.[key] !== undefined)
+          await env.kata.run(job, ["meta", "unset", ref, key], cwd);
+    }
+    for (const o of old)
+      supersede(job, o, r.teammate, ref, cwd);
+  }
   async function decide(job, r) {
     const scope = scopeOf(r);
     let src;
@@ -7567,6 +7636,7 @@ function createDelegates(env) {
         r.planRef = reserved.ref;
         r.ticket = !!reserved.ticket;
         r.contextRefs = reserved.context;
+        r.takeover = reserved.takeover;
       } else if (reserved?.shares) {
         env.workflow.share(r, reserved.shares, reserved.title ?? "");
         r.contextRefs = reserved.context;
@@ -7634,6 +7704,7 @@ function createDelegates(env) {
         r.planRef = planRef;
         r.ticket = !!found.ticket;
         r.contextRefs = found.context;
+        r.takeover = found.takeover;
       }
     }
     src ??= await source(job, scope);
@@ -7649,7 +7720,11 @@ function createDelegates(env) {
     const binding = noPlan ? r.binding : r.ticket ? { parent: planned, workspace: src.workspace, sessionId: r.leadSessionId, label: src.label } : { parent: src.parent, workspace: src.workspace, sessionId: r.leadSessionId, auto: src.auto, label: src.label };
     r.binding = binding;
     const ref = planned, cwd = binding.workspace;
-    const shown = await env.kata.show(job, ref, cwd);
+    let shown = await env.kata.show(job, ref, cwd);
+    if (r.takeover && shown.issue.status === "open") {
+      await handOver(job, r, ref, cwd, shown.issue);
+      shown = await env.kata.show(job, ref, cwd);
+    }
     let issue = shown.issue;
     if (issue.status !== "open" && r.followUp) {
       r.ref = ref;
@@ -7709,6 +7784,7 @@ function createDelegates(env) {
     r.ref = ref;
     r.state = "assigned";
     r.takes = (r.takes ?? 0) + 1;
+    r.takeover = undefined;
     r.reportedOn = undefined;
     await unmark(job, r);
   }
@@ -8207,7 +8283,7 @@ ${text}`;
   }
   async function recordRun(job, r, exited) {
     if (r.waitsOn)
-      return reportOn(job, r, r.waitsOn.ref, r.waitsOn.workspace, "after a follow-up", exited, false, true);
+      return reportOn(job, r, r.waitsOn.ref, r.waitsOn.workspace, r.handedTo ? "after its item was handed over" : "after a follow-up", exited, false, true);
     if (r.reportedOn && r.followUp)
       return reportOn(job, r, r.reportedOn.ref, r.reportedOn.workspace, "after a follow-up", exited, true);
     const where = await reportPlace(job, r);
@@ -8281,6 +8357,10 @@ ${text}`;
     const found = r.finding ? mine.findIndex((c) => c.uid === r.finding.uid) : -1;
     const unanswered = issue.status === "closed" && !kept(r) && r.followUp && r.state === "assigned" && !!r.report && !r.reportSynthetic && !r.lostExit && holding(r, issue) && !shown.comments_truncated && !mine.slice(found + 1).some((c) => ownComment(c, r.teammate));
     await postEntries(job, r);
+    if (!holding(r, issue) && listOf(issue.metadata?.[keys.handedFrom]).includes(r.teammate)) {
+      supersede(job, r, teammateOf(issue), ref, cwd);
+      return settleUntracked(job, r, exited);
+    }
     if (issue.status === "closed") {
       env.plan.patchItem(ref, issue);
       env.workflow?.closed(r);
@@ -8544,7 +8624,7 @@ ${text}`;
   function fresh(event, into) {
     const { type: _type, call, index, untracked, context, runNo: _run, ...fields } = event;
     const reserved = call === undefined ? undefined : take(call, index ?? 0);
-    let r = { ...fields, ...leavesOpen({ text: fields.text, context }) ? { leaveOpen: true } : {}, ...namesHandle(fields.text) || namesHandle(context) ? { citesHandle: true } : {}, state: untracked || fields.refused || reserved?.blocked ? "untracked" : "started", planRef: reserved?.ref, ticket: !!reserved?.ticket, ...reserved?.context ? { contextRefs: reserved.context } : {} };
+    let r = { ...fields, ...leavesOpen({ text: fields.text, context }) ? { leaveOpen: true } : {}, ...namesHandle(fields.text) || namesHandle(context) ? { citesHandle: true } : {}, state: untracked || fields.refused || reserved?.blocked ? "untracked" : "started", planRef: reserved?.ref, ticket: !!reserved?.ticket, ...reserved?.takeover ? { takeover: true } : {}, ...reserved?.context ? { contextRefs: reserved.context } : {} };
     if (into) {
       keepLines(into);
       const { end, runNo, endedRun, earlier, landed } = into;
@@ -8564,7 +8644,7 @@ ${text}`;
     return r;
   }
   function getsItem(r, reserved) {
-    if (r.state !== "started" || r.planRef || r.pluginIssue || taskMarker(r.text) !== undefined || !env.workflow?.makes(r))
+    if (r.state !== "started" || r.planRef || r.pluginIssue || taskMarker(r.text) !== undefined || takeoverMarker(r.text) !== undefined || !env.workflow?.makes(r))
       return false;
     const plan = env.plan.current();
     if (plan.parent && marksParent(r.text, plan.parent))
@@ -8654,7 +8734,8 @@ ${text}`;
     if (FINAL.has(r.state)) {
       if (resumable(r)) {
         clearExit(r);
-        Object.assign(r, { idled: undefined, report: undefined, reportEnd: undefined, posted: undefined, followUp: true, ranTool: (r.toolRun ?? -1) >= run, followRun: run, lostExit: undefined, sent: undefined, answered: undefined, reportSynthetic: undefined, waitsOn: undefined, owedFlag: undefined }, r.reportedOn || r.blockedOn ? { state: "untracked" } : r.ref && r.binding && env.store.left?.().includes(r) ? { state: "untracked", waitsOn: { ref: r.ref, workspace: r.binding.workspace } } : { state: "started", restore: undefined, error: undefined });
+        const handed = r.handedTo ? r.waitsOn : undefined;
+        Object.assign(r, { idled: undefined, report: undefined, reportEnd: undefined, posted: undefined, followUp: true, ranTool: (r.toolRun ?? -1) >= run, followRun: run, lostExit: undefined, sent: undefined, answered: undefined, reportSynthetic: undefined, waitsOn: undefined, owedFlag: undefined }, handed ? { state: "untracked", waitsOn: handed } : r.reportedOn || r.blockedOn ? { state: "untracked" } : r.ref && r.binding && env.store.left?.().includes(r) ? { state: "untracked", waitsOn: { ref: r.ref, workspace: r.binding.workspace } } : { state: "started", restore: undefined, error: undefined });
       } else
         fresh(r.error && !event.text.trim() ? { ...event, text: r.text } : event, r);
       save(job, r);
@@ -8961,7 +9042,7 @@ ${text}`;
     reservedFor: (call) => reservations.get(call)?.slice(),
     markerBinds(text) {
       const title = taskMarker(text);
-      if (title === undefined || untrackedMarker(text))
+      if (title === undefined || untrackedMarker(text) || takeoverMarker(text) !== undefined)
         return false;
       const plan = env.plan.current();
       if (plan.local || !plan.parent)
@@ -9188,7 +9269,7 @@ ${text}`;
       if (assigned)
         return delegateContext(executable, nameOf(r), assigned.ref, assigned.teammate, assigned.binding, { inbox, citesHandle: r.citesHandle, context: r.contextRefs });
       if (r.waitsOn)
-        return waitingDelegateContext(nameOf(r), r.waitsOn.ref, executable, r.teammate, inbox);
+        return waitingDelegateContext(nameOf(r), r.waitsOn.ref, executable, r.teammate, inbox, !!r.handedTo);
       const parent = env.workflow?.noTodo(r) || isUntracked(r) ? namedParent(r) : undefined;
       return isUntracked(r) || parent ? untrackedDelegateContext(nameOf(r), executable, r.teammate, { inbox, parent: parent?.ref }) : undefined;
     },

@@ -84,3 +84,9 @@ export function taskMarker(text: string): string | undefined {
 	return TASK_LINE.exec(text)?.[1];
 }
 export const taskMarkers = (text: string): string[] => [...text.matchAll(new RegExp(TASK_LINE, "gm"))].map(match => match[1]);
+
+// The item a spawn takes over from the delegate that holds it: its `Kata takeover: <ref>` line. Only a ref follows it (marks and a `#` may wrap it).
+const TAKEOVER_LINE = /^[ \t]*Kata takeover:[ \t]*[*_`]*#?([^\s*`]+?)[*_`]*[ \t]*\r?$/m;
+export function takeoverMarker(text: string): string | undefined {
+	return TAKEOVER_LINE.exec(text)?.[1];
+}
