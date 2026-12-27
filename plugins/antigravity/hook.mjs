@@ -2481,40 +2481,51 @@ function tickRefusedLine(name, { unknown, ambiguous, open }) {
     "Nothing changed."
   ].join(" ");
 }
-function render(plan, wording, delegation, isDelegated, order = []) {
+var workable = (t) => (t.status === "pending" || t.status === "in_progress" || t.status === "blocked") && !t.waiting;
+var planRow = (t, delegation, name = listedName(t)) => `${t.waiting ? MARK.completed : MARK[t.status]} ${name}${t.waiting && t.prUrl ? ` — ${prSuffix(t)}` : ""}${t.blocker ? ` — blocked: ${t.blocker.replace(/\r?\n/g, `
+    `)}` : ""}${t.holder ? ` — held by session ${t.holder}` : ""}${t.owner ? ` — owned by ${t.owner}` : ""}${delegation(t) || handedBackMark(t)}`;
+function stepRows(t, plan, isDelegated, listedTickets) {
+  const steps = !plan.local && workable(t) ? t.steps : undefined;
+  if (!steps)
+    return [];
+  const rows = [`      steps ${steps.filter((step) => step.done).length}/${steps.length}`];
+  if (t.status !== "in_progress" || isDelegated(t) || t.holder || t.owner || t.ticket && listedTickets.has(t.ticket))
+    return rows;
+  if (t.ticket)
+    listedTickets.add(t.ticket);
+  const { listed, more } = openSteps(steps);
+  return [...rows, ...listed.map((text) => `      - ${text}`), ...more.map((text) => `      ${text}`)];
+}
+function planCount(tasks, isDelegated) {
+  const delegated = tasks.filter(isDelegated).length;
+  return `${tasks.filter((t) => t.status === "completed" || t.waiting).length}/${tasks.length} done${delegated ? `, ${delegated} delegated` : ""}`;
+}
+var planOwner = (plan) => plan.local ? "Session-local plan (Kata is unreachable; it replays into Kata when Kata returns)" : plan.parent ? `Kata parent ${plan.parent}` : "Kata tickets (no parent issue)";
+function planWithoutTasks(plan, wording) {
   if (plan.error)
     return `Kata state unavailable${plan.parent ? ` for ${plan.parent}` : ""}: ${plan.error}. ${wording.refresh}`;
   if (!plan.parent && !plan.local && plan.tasks.length === 0)
     return `No todo plan. ${wording.plan}`;
   if (plan.tasks.length === 0)
     return `Kata parent ${plan.parent}: no tasks.${plan.auto && wording.bind ? ` To plan under another issue, use ${wording.bind("<issue>")}.` : ""}`;
-  const count = (tasks) => {
-    const delegated = tasks.filter(isDelegated).length;
-    return `${tasks.filter((t) => t.status === "completed" || t.waiting).length}/${tasks.length} done${delegated ? `, ${delegated} delegated` : ""}`;
-  };
-  const lines = [`${plan.local ? "Session-local plan (Kata is unreachable; it replays into Kata when Kata returns)" : plan.parent ? `Kata parent ${plan.parent}` : "Kata tickets (no parent issue)"}: ${count(plan.tasks)}`];
+  return;
+}
+function render(plan, wording, delegation, isDelegated, order = []) {
+  const none = planWithoutTasks(plan, wording);
+  if (none)
+    return none;
+  const count = (tasks) => planCount(tasks, isDelegated);
+  const lines = [`${planOwner(plan)}: ${count(plan.tasks)}`];
   const phases = phasesOf(plan.tasks, order);
   const perPhase = phases.length > 1 && plan.tasks.some(isDelegated);
-  const open = (t) => (t.status === "pending" || t.status === "in_progress" || t.status === "blocked") && !t.waiting;
-  const active = phases.find((p) => p.tasks.some(open));
-  if (active && active.tasks.filter(open).every(isDelegated))
+  const active = phases.find((p) => p.tasks.some(workable));
+  if (active && active.tasks.filter(workable).every(isDelegated))
     lines.push(`Active phase "${active.name}": a delegate holds every open item.`);
   const listedTickets = new Set;
   for (const phase of phases) {
     lines.push(perPhase ? `${phase.name} (${count(phase.tasks)}):` : `${phase.name}:`);
-    for (const t of phase.tasks) {
-      const steps = !plan.local && open(t) ? t.steps : undefined;
-      lines.push(`  ${t.waiting ? MARK.completed : MARK[t.status]} ${listedName(t)}${t.waiting && t.prUrl ? ` — ${prSuffix(t)}` : ""}${t.blocker ? ` — blocked: ${t.blocker.replace(/\r?\n/g, `
-    `)}` : ""}${t.holder ? ` — held by session ${t.holder}` : ""}${t.owner ? ` — owned by ${t.owner}` : ""}${delegation(t) || handedBackMark(t)}`);
-      if (steps)
-        lines.push(`      steps ${steps.filter((step) => step.done).length}/${steps.length}`);
-      if (!steps || t.status !== "in_progress" || isDelegated(t) || t.holder || t.owner || t.ticket && listedTickets.has(t.ticket))
-        continue;
-      if (t.ticket)
-        listedTickets.add(t.ticket);
-      const { listed, more } = openSteps(steps);
-      lines.push(...listed.map((text) => `      - ${text}`), ...more.map((text) => `      ${text}`));
-    }
+    for (const t of phase.tasks)
+      lines.push(`  ${planRow(t, delegation)}`, ...stepRows(t, plan, isDelegated, listedTickets));
   }
   return lines.join(`
 `);
@@ -6905,6 +6916,82 @@ function createSessionInbox(e) {
   };
 }
 
+// core/plan-outline.ts
+var PART = 8;
+var part = (text) => digest(text).slice(0, PART);
+var itemOf = (item) => {
+  const [key = "", marks = ""] = item.split(" ");
+  return { key, text: marks.slice(0, PART), rest: marks.slice(PART) };
+};
+var keyOf = (t) => t.ticket ? `${t.ticket}|${part(t.content)}` : t.ref;
+var refOf = (key) => key.includes("#") ? key.split("|")[0] : undefined;
+var KNOWN_TEXT = 90;
+var known = (t) => listedName(t.content.length > KNOWN_TEXT ? { ...t, content: `${t.content.slice(0, KNOWN_TEXT).trimEnd()}…` } : t);
+var HEAD = "Current plan (refs in parentheses):";
+var HOW = "Open items only ([/] in progress, [!] blocked); the counts include closed ones: `kata show <ref>` shows one, the todo tool's `view` lists all. From here on only changes are told. A todo call takes an item's ref in place of its text.";
+var CHANGES = "What changed in the current plan since you last read it ([x] done, [~] dropped); all else stands. A text you know is cut short: its ref names it.";
+function planOutline(plan, wording, delegation, isDelegated, order = []) {
+  const owner = planOwner(plan), without = planWithoutTasks(plan, wording);
+  const unread = plan.error ? without : undefined;
+  const listedTickets = new Set;
+  const phases = (unread ? [] : phasesOf(plan.tasks, order)).map(({ name, tasks }) => ({
+    name,
+    head: `${name} (${planCount(tasks, isDelegated)})`,
+    open: tasks.filter((t) => OPEN.has(t.status)).map((t) => {
+      const key = keyOf(t), under = stepRows(t, plan, isDelegated, listedTickets);
+      const row = (name) => [planRow(t, delegation, name), ...under].join(`
+`);
+      return { key, line: row(), short: row(known(t)), item: `${key} ${part(t.content)}${part(row(""))}` };
+    }),
+    closed: tasks.filter((t) => !OPEN.has(t.status)).map((t) => ({ key: keyOf(t), short: planRow(t, delegation, known(t)) }))
+  }));
+  const head = without ?? `${owner}: ${planCount(plan.tasks, isDelegated)}`;
+  const rows = phases.flatMap((phase) => [phase.open.length ? `${phase.head}:` : phase.head, ...phase.open.map((item) => `  ${item.line}`)]);
+  return {
+    text: [HEAD, ...without ? [] : [HOW], head, ...rows].join(`
+`),
+    read: (from) => unread ? { owner, phases: [], ...from, unread } : { owner, phases: phases.filter((phase) => phase.open.length).map(({ name, open }) => ({ name, items: open.map(({ item }) => item) })) },
+    changes(from, said = new Set) {
+      if (unread)
+        return unread === from.unread ? undefined : unread;
+      const was = new Map(from.phases.flatMap((phase) => phase.items.map((item) => {
+        const { key, ...digests } = itemOf(item);
+        return [key, { ...digests, phase: phase.name }];
+      })));
+      const lines = [], here = new Set, named = new Set;
+      for (const phase of phases) {
+        const changed = [];
+        for (const { key, line, short, item } of phase.open) {
+          const before = was.get(key), now = itemOf(item);
+          here.add(key);
+          if (before && before.text === now.text && before.rest === now.rest && before.phase === phase.name && !said.has(key))
+            continue;
+          changed.push(`  ${before?.text === now.text ? short : line}`);
+          named.add(refOf(key) ?? key);
+        }
+        for (const { key, short } of phase.closed) {
+          here.add(key);
+          if (!was.has(key) && !said.has(key))
+            continue;
+          changed.push(`  ${short}`);
+          named.add(refOf(key) ?? key);
+        }
+        const stayed = (keys) => keys.filter((key) => was.get(key)?.phase === phase.name && phase.open.some((item) => item.key === key));
+        const now = stayed(phase.open.map((item) => item.key));
+        if (now.join() !== stayed(from.phases.find((p) => p.name === phase.name)?.items.map((item) => itemOf(item).key) ?? []).join())
+          changed.push(`  New order: ${now.map((key) => refOf(key) ?? key).join(", ")}`);
+        if (changed.length)
+          lines.push(`${phase.head}:`, ...changed);
+      }
+      const gone = new Set([...was.keys(), ...said].filter((key) => !here.has(key)).map((key) => refOf(key) ?? key).filter((ref) => !named.has(ref)));
+      if (gone.size)
+        lines.push(`Removed from the plan: ${[...gone].join(", ")}`);
+      return lines.length || owner !== from.owner || from.unread ? [CHANGES, head, ...lines].join(`
+`) : undefined;
+    }
+  };
+}
+
 // core/delegate-record.ts
 var FINAL = new Set(["handed-back", "settled", "recorded"]);
 var isUntracked = (r) => r?.state === "untracked" || r?.state === "recorded";
@@ -6922,7 +7009,7 @@ var savedForm = ({ text: _text, ...r }) => {
 var nameOf = (r) => r.name || (r.runAgent === undefined ? r.id : `Workflow agent ${r.runAgent}`);
 var idles = (r) => !!r.isTeammate || !!r.waiting;
 var kept = (r) => !!r.isTeammate || !!r.idled;
-var refOf = (r) => r.ref ?? r.planRef;
+var refOf2 = (r) => r.ref ?? r.planRef;
 function describe(stored) {
   const r = stored;
   return { id: r.id, sessionId: r.sessionId, leadSessionId: r.leadSessionId, ended: !!r.exited && !idles(r), settled: !!r.exited && FINAL.has(r.state), left: r.doneTickets ?? [], ...r.leftFlag && r.ref ? { flag: { ref: r.ref, ...r.leftFlag } } : {} };
@@ -6953,7 +7040,7 @@ var itemTitle = (t) => t.ticket ? ticketAction(t.content) : t.content;
 var OPENING = "[\"'`“‘„‚«‹»›「『《〈＂]";
 var CLOSING = "[\"'`”’“‘»›«‹」』》〉＂]";
 var quotesTitle = (text, title) => new RegExp(`${OPENING}\\s*${escapeRegExp(title.trim())}\\s*${CLOSING}`, "i").test(text);
-var PART = `
+var PART2 = `
 \x1E
 `;
 var CONTEXT_PART = `
@@ -7012,14 +7099,14 @@ class Refusal extends Error {
 var refusedOf = ({ targets, taken }) => taken ? { targets: [taken], taken: true } : targets && { targets };
 var ALREADY = (what, ref, wording) => `${what} ${ref} is already delegated. Wait for the agent that holds it, ${wording.ownItem ? `name another open item, or ${wording.ownItem}` : "or name another open item"}.`;
 var AMBIGUOUS = (spawn, targets) => new Refusal(`${spawn} names more than one ticket or plan item (${targets.join(", ")}). Name one ticket per task and split the work across tasks. To work one and cite the others for reading, write "task: <ref>" for that one as the spawn's only "task:" or "Kata task:" line; every other title and ref is then context only.`, targets);
-var keyOf = (t) => t.ticket ?? t.ref;
+var keyOf2 = (t) => t.ticket ?? t.ref;
 var UNBOUND = "\x00";
 function markedKeys(text, open, tasks, projects, skip) {
   const keys = new Set;
   const marksShort = (ref) => marks(text, `#?${escapeRegExp(shortIdOf(ref))}(?![\\w-])`);
   for (const t of open)
     if (marksIssue(text, t.ref) || marksShort(t.ref) || !!t.ticket && (marksIssue(text, t.ticket) || marksShort(t.ticket)))
-      keys.add(keyOf(t));
+      keys.add(keyOf2(t));
   for (const t of tasks)
     if (!OPEN.has(t.status)) {
       if (t.ticket && !skip(t.ticket) && marksShort(t.ticket))
@@ -7031,7 +7118,7 @@ function markedKeys(text, open, tasks, projects, skip) {
     if (!marksRef(text, ref) || skip(ref))
       continue;
     const item = open.find((t) => isIssue(ref, t.ref) || !!t.ticket && isIssue(ref, t.ticket));
-    keys.add(item ? keyOf(item) : tasks.some((t) => isIssue(ref, t.ref)) ? UNBOUND + ref : ref);
+    keys.add(item ? keyOf2(item) : tasks.some((t) => isIssue(ref, t.ref)) ? UNBOUND + ref : ref);
   }
   for (const value of taskMarkers(text)) {
     const start = value.replace(/^[*_`\s]+/, "");
@@ -7040,7 +7127,7 @@ function markedKeys(text, open, tasks, projects, skip) {
     const wanted = value.replace(new RegExp(`^[*_\\s]*${OPENING}?|${CLOSING}?[*_\\s]*$`, "g"), "").trim().toLowerCase();
     const same = (s) => s.trim().toLowerCase() === wanted;
     const item = open.find((t) => !t.ticket && same(itemTitle(t))) ?? open.find((t) => same(t.content) || same(itemTitle(t)) || same(t.ref) || same(shortIdOf(t.ref)));
-    keys.add(item ? keyOf(item) : UNBOUND + wanted);
+    keys.add(item ? keyOf2(item) : UNBOUND + wanted);
   }
   return keys;
 }
@@ -7063,31 +7150,31 @@ function spawnTargets(text, plan, projects, ignore = new Set) {
     if (ignore.size)
       others = others.filter((ref) => !ignore.has(ref));
     const explicit = new Set([
-      ...named.filter((t) => quotesTitle(segment, t.content) || quotesTitle(segment, itemTitle(t)) || marksIssue(segment, t.ref) || !!t.ticket && marksIssue(segment, t.ticket)).map(keyOf),
+      ...named.filter((t) => quotesTitle(segment, t.content) || quotesTitle(segment, itemTitle(t)) || marksIssue(segment, t.ref) || !!t.ticket && marksIssue(segment, t.ticket)).map(keyOf2),
       ...others.filter((ref) => marksRef(segment, ref))
     ]);
     if (explicit.size === 1) {
       const [key] = explicit;
-      named = named.filter((t) => keyOf(t) === key || namesTitle(segment, t.content) || namesShortId(segment, t));
+      named = named.filter((t) => keyOf2(t) === key || namesTitle(segment, t.content) || namesShortId(segment, t));
       others = others.filter((ref) => ref === key);
     }
     return { tasks: named, tickets: others };
   };
   const [own, context] = text.split(CONTEXT_PART);
   const mentioned = () => {
-    const parts = own.split(PART).map((part) => part.trim().toLowerCase());
+    const parts = own.split(PART2).map((part) => part.trim().toLowerCase());
     const exact = calledBy(parts);
     const prompt = calledBy(parts.slice(0, 1));
     if (prompt.length)
       return { tasks: exact, tickets: [] };
-    const { tasks, tickets } = read(exact.length ? own.split(PART)[0] : own);
+    const { tasks, tickets } = read(exact.length ? own.split(PART2)[0] : own);
     const clauses = context === undefined ? [] : calledBy(own.split(CLAUSE_END).map((clause) => clause.trim().toLowerCase()));
     return { tasks: [...new Set([...exact, ...tasks, ...clauses])], tickets };
   };
   const skip = (ref) => isParent(ref, plan.parent) || !!plan.former?.has(ref) || ignore.has(ref);
   const decided = (marked) => {
     const tickets = [...marked].filter((key) => !key.startsWith(UNBOUND));
-    return { tasks: open.filter((t) => marked.has(keyOf(t))), tickets: tickets.filter((key) => !open.some((t) => keyOf(t) === key)) };
+    return { tasks: open.filter((t) => marked.has(keyOf2(t))), tickets: tickets.filter((key) => !open.some((t) => keyOf2(t) === key)) };
   };
   const marked = markedKeys(own, open, plan.tasks, projects, skip);
   if (marked.size === 1 || [...marked].filter((key) => !key.startsWith(UNBOUND)).length > 1)
@@ -7100,7 +7187,7 @@ function spawnTargets(text, plan, projects, ignore = new Set) {
 var TWICE = (what, ref) => `Two tasks of this call name ${what} ${ref}. Give an item to one task only: drop the other, or name another open item.`;
 function resolveSpawn(text, plan, taken, projects, spawn, wording, ignore = new Set, shares, sameCall) {
   const { tasks: named, tickets: others } = spawnTargets(text, plan, projects, ignore);
-  const targets = [...new Set([...named.map(keyOf), ...others])];
+  const targets = [...new Set([...named.map(keyOf2), ...others])];
   if (targets.length > 1)
     throw AMBIGUOUS(spawn, targets);
   const contextOf = (key) => {
@@ -7215,13 +7302,13 @@ function createDelegates(env) {
   const heldKeys = (metadata) => Object.keys(metadata ?? {}).filter((key) => key.endsWith(".subagent_id") && !!metadata[key]);
   const heldBy = (metadata) => heldKeys(metadata).length > 0;
   const holdsRef = (ref) => unfinished().some((r) => {
-    const held = refOf(r);
+    const held = refOf2(r);
     return !r.waitsOn && !!held && sameRef(held, ref);
   });
   const LIVE = new Set(["started", "assigned"]);
   const liveHolder = (ref) => {
     const r = env.store.records().find((r) => {
-      const held = refOf(r);
+      const held = refOf2(r);
       return LIVE.has(r.state) && !!held && sameRef(held, ref);
     });
     return r && nameOf(r);
@@ -7266,7 +7353,7 @@ function createDelegates(env) {
   const taken = (r, call) => {
     const held = new Map;
     for (const other of unfinished()) {
-      const ref = refOf(other);
+      const ref = refOf2(other);
       if (other !== r && !other.waitsOn && ref)
         held.set(ref, other.run);
     }
@@ -7757,12 +7844,12 @@ function createDelegates(env) {
     }
   }
   function labelSession(r) {
-    const ref = refOf(r);
+    const ref = refOf2(r);
     if (r.ranTool && r.archiveId && ref && r.binding && r.state === "assigned")
       env.label(r.archiveId, ref);
   }
   async function writeArchive(job, r) {
-    const ref = refOf(r), id = r.archiveId;
+    const ref = refOf2(r), id = r.archiveId;
     if (!id || !ref || !r.binding || r.state !== "assigned" || r.archived?.ref === ref && r.archived.id === id)
       return;
     try {
@@ -7782,7 +7869,7 @@ function createDelegates(env) {
     return env.guard.owned(job, ref, cwd, { mayClaim: isSwept, who: { teammate, delegate: true } });
   }
   async function rollback(job, r, issue, restore) {
-    const ref = refOf(r), cwd = r.binding.workspace;
+    const ref = refOf2(r), cwd = r.binding.workspace;
     const set = (key) => restore.meta[key] === undefined ? ["meta", "unset", ref, key] : ["meta", "set", ref, key, "--", String(restore.meta[key])];
     const mine = await claimForSettle(job, ref, cwd, issue, r.teammate);
     let current = mine ?? issue;
@@ -8250,7 +8337,7 @@ ${text}`;
       r.itemDue = undefined;
     }
     await env.workflow?.replay(job, r);
-    const ref = refOf(r);
+    const ref = refOf2(r);
     if (r.failure && r.ranTool && !r.report)
       r.report = failedReport(r.failure.reason);
     const own = r.report;
@@ -8586,7 +8673,7 @@ ${text}`;
     env.notices.tell(`untracked:${r.id}:${env.clock()}`, todoNoticeLine({ kind: "untracked", name: nameOf(r), ...parent ? { parent } : match ? { title: match.title, ...match.ref ? { ref: match.ref } : {} } : {} }, env.wording.advice), r.leadSessionId);
   }
   const sharesItem = (r) => r.pluginIssue?.kind === "child";
-  const hasItem = (r) => r.state === "failed" ? !!r.binding : r.state !== "untracked" && !!refOf(r);
+  const hasItem = (r) => r.state === "failed" ? !!r.binding : r.state !== "untracked" && !!refOf2(r);
   const clearExit = (r) => {
     r.exited = undefined;
     r.waiting = undefined;
@@ -8914,7 +9001,7 @@ ${text}`;
     id: r.id,
     name: nameOf(r),
     teammate: r.teammate,
-    ref: refOf(r),
+    ref: refOf2(r),
     binding: r.binding,
     dir: r.dir,
     leadInbox: r.leadInbox,
@@ -9237,7 +9324,7 @@ ${text}`;
     tookRef,
     renewed(job, ref, expires) {
       for (const r of unfinished()) {
-        const held = refOf(r);
+        const held = refOf2(r);
         if (!r.restore?.expires || !held || !hasRef(held, ref))
           continue;
         r.restore.expires = expires;
@@ -10050,7 +10137,7 @@ function createSettlement(deps) {
 // core/checklist.ts
 var CHECKLIST_FROM = "0.29.0";
 var stepsIn = (issue) => stepsOf(issue.metadata) ?? [];
-var keyOf2 = (text) => squeeze(sendable(text));
+var keyOf3 = (text) => squeeze(sendable(text));
 var unquoted = (text) => text.replace(/"/g, "'");
 var writer = ({ kata, job, ref, cwd }, action) => async (revision, ...rest) => JSON.parse(await kata.run(job, ["checklist", action, ref, ...action === "add" ? ["--if-match", `rev-${revision}`, "--", ...rest] : [...rest, "--if-match", `rev-${revision}`]], cwd));
 async function addSteps(target, texts, out) {
@@ -10063,7 +10150,7 @@ async function addSteps(target, texts, out) {
   };
   await look();
   for (const [at, text] of texts.entries()) {
-    const key = keyOf2(text);
+    const key = keyOf3(text);
     if (open.has(key)) {
       out.there.push(text);
       continue;
@@ -10098,7 +10185,7 @@ async function tickSteps(target, items, out, refuse) {
   let steps = stepsIn(issue), revision = issue.revision;
   const tick = new Map, unknown = [], ambiguous = [];
   for (const item of items) {
-    const byId = steps.find((step) => step.id === item.trim()), key = unquoted(keyOf2(item));
+    const byId = steps.find((step) => step.id === item.trim()), key = unquoted(keyOf3(item));
     const named = byId ? [byId] : steps.filter((step) => unquoted(step.text) === key || unquoted(shownStep(step.text)) === key);
     const open = named.filter((step) => !step.done);
     if (!named.length)
@@ -11384,6 +11471,7 @@ function createNativeMirror(e) {
     forkSource,
     owedNotices,
     nativePlanSection,
+    nativeOutline,
     namedParentDue,
     namedParentNotices,
     claimWhy,
@@ -11828,7 +11916,7 @@ function createNativeMirror(e) {
     const unassigned = took === undefined && nativeItems(phases).some((item) => nativeOpen(item.status) && !ticketOf(NO_JOB, item.content) && !state.native.prev.has(item.content) && !listedTasks().some((t) => t.content === item.content));
     const notice = joined([...lines, ...unrecorded(), ...unassigned ? [REFS_PENDING] : []]);
     const section = took ? nativePlanSection(ctx) || undefined : undefined;
-    return { notice, ...section !== undefined && section !== read && { plan: section }, ...ack && { ack } };
+    return { notice, ...section !== undefined && section !== read && { plan: section, outline: nativeOutline() }, ...ack && { ack } };
   }
   function mapped() {
     const { refParent, refUid } = state.native, parent = state.plan.parent;
@@ -18287,6 +18375,7 @@ ${planText}` : planText;
       return;
     return nativePlanText(state.plan, wording, delegation, isDelegated, state.native.order);
   }
+  const nativeOutline = () => planOutline(state.plan, wording, delegation, isDelegated, state.native.order);
   async function execute(params, ctx, within, quiet = false, force = false) {
     const shape = todoInputProblem(params);
     if (shape)
@@ -19207,6 +19296,7 @@ ${planText}` : planText;
     probe,
     owedNotices,
     nativePlanSection,
+    nativeOutline,
     namedParentDue,
     namedParentNotices,
     claimWhy,
@@ -19427,6 +19517,8 @@ ${planText}` : planText;
         if (options.mirror) {
           sections.todoRules = wording.todoRules(main(ctx));
           sections.plan = nativePlanSection(ctx);
+          if (sections.plan)
+            sections.outline = nativeOutline();
         } else if (!read || fresh) {
           const todo = todoSection();
           if (todo)

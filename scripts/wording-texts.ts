@@ -17,6 +17,7 @@ const copies = Object.fromEntries(await Promise.all(HOST_IDS.map(async host => [
 	tool: await load(host, "core/todo-tool"), wording: await load(host, "core/wording"), delegate: await load(host, "core/delegate-context"),
 }]))) as Record<Host, Copy>;
 const { planMessage } = await load<typeof import("../plugins/oh-my-pi/src/prompt-replay")>("omp", "src/prompt-replay");
+const { planOutline } = await load<typeof import("../core/plan-outline")>("omp", "core/plan-outline");
 const { DESCRIPTION: OC_DESCRIPTION, SCHEMA: OC_SCHEMA } = await load<typeof import("../plugins/opencode/src/todowrite")>("opencode", "src/todowrite");
 
 // A host with a `src/host-wording.ts` words its own tool there; omp's native tool is worded in the core, and a host with neither uses the core's `TODO_WORDING`.
@@ -57,7 +58,7 @@ export const todoResult = (host: Exclude<Host, "antigravity" | "hermes">, p: Pla
 
 // The plan section a prompt carries after a compaction; omp sends its plan as a hidden message.
 export const planSection = (host: Host, p: Plan) =>
-	host === "omp" ? planMessage(copies.omp.wording.nativePlanText(p, toolWording(host), delegation(host), isDelegated)) : host === "codex" || host === "antigravity" || host === "hermes" ? copies[host].wording.nativePlanText(p, toolWording(host), delegation(host), isDelegated) : copies[host].wording.todoSectionText(p, toolWording(host), delegation(host), isDelegated);
+	host === "omp" ? planMessage({ text: planOutline(p, toolWording(host), delegation(host), isDelegated).text, whole: true }) : host === "codex" || host === "antigravity" || host === "hermes" ? copies[host].wording.nativePlanText(p, toolWording(host), delegation(host), isDelegated) : copies[host].wording.todoSectionText(p, toolWording(host), delegation(host), isDelegated);
 
 // The end-of-turn reminder: plain on Claude Code (its transcript escapes markup), tagged on pi.
 export const reminder = (host: "claude" | "pi" | "codex" | "dsh" | "antigravity" | "hermes", p: Plan, count: number) =>

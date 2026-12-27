@@ -5,6 +5,7 @@ import { type ChildLead, type KataCore, type Lead, type Leaving, type PlanView, 
 import { createSessionView } from "./session-view";
 import { createLeadVerdicts } from "./lead-verdicts";
 import { createSessionInbox, sessionName } from "./session-inbox";
+import { planOutline } from "./plan-outline";
 import { createLedger, LEAD_RECIPIENT, type Ledger } from "./session-ledger";
 import { createInboxSignals, type InboxSignals, type LiveInbox } from "./inbox";
 import { createDelegates, type Delegates, type DelegateAssignment, type DelegateHost, type DelegateStore, type RunPlugin } from "./delegates";
@@ -3979,6 +3980,8 @@ function buildCore(host: CoreHost, given: CoreOptions, newSession: () => void, s
 		if (!known) return undefined;
 		return nativePlanText(state.plan, wording, delegation, isDelegated, state.native.order);
 	}
+	// The same plan for a host that tells what changed: asked for only beside a section that is not empty.
+	const nativeOutline = () => planOutline(state.plan, wording, delegation, isDelegated, state.native.order);
 
 	// One `todo` call of the tool: the input is checked against the tool's schema first, whatever the host did.
 	async function execute(params: unknown, ctx: HostContext, within: Job, quiet = false, force = false): Promise<TodoResult> {
@@ -4716,7 +4719,7 @@ function buildCore(host: CoreHost, given: CoreOptions, newSession: () => void, s
 	const nativeMirror = createNativeMirror({
 		state, memory: () => mem, currentId: () => currentId, currentCtx: () => currentCtx, namespace, native: !!options.mirror, perEventProcess: !!options.perEventProcess, issuesTitled: content => loaded.filter(c => c.title === content && planHolds(c)).map(c => c.uid), wholeList: !!options.wholeList, wording, listName, advice, timers: platform, kata, debug, main, serial, bounded, now, persist, uiOf, wentDown,
 		isLeadCall, delegates, leads, delegatedTask, closing, holdLinks, movePhases, followList, lastPhase, issues, plan, unassigned, entryRefusal, forkSource, noTest: docsOnly, probe,
-		owedNotices, nativePlanSection, namedParentDue, namedParentNotices, claimWhy, claimNotice, hintedRef, saveSoon,
+		owedNotices, nativePlanSection, nativeOutline, namedParentDue, namedParentNotices, claimWhy, claimNotice, hintedRef, saveSoon,
 		readingOf, ticketOf: ticketRefOf, readItems,
 	});
 
@@ -4895,6 +4898,7 @@ function buildCore(host: CoreHost, given: CoreOptions, newSession: () => void, s
 					sections.todoRules = wording.todoRules(main(ctx));
 					// Known only once this session's plan was read: a rebind still running, or a Kata that is down, leaves it out.
 					sections.plan = nativePlanSection(ctx);
+					if (sections.plan) sections.outline = nativeOutline();
 				}
 				// A plan that had to be read and was not (the read failed or ran out) is not sent from memory, which a close elsewhere may have made stale.
 				else if (!read || fresh) { const todo = todoSection(); if (todo) sections.todo = todo; }

@@ -633,37 +633,51 @@ export function tickRefusedLine(name: string, { unknown, ambiguous, open }: Tick
 	].join(" ");
 }
 
-// `delegation` returns the mark for a task its subagent holds (empty for any other); `isDelegated` says whether an open task is held by a subagent.
-// An open item with a checklist says below its row how many steps are done. The open ones are listed under an item in progress that this session works itself, a ticket's once.
-// Counts of delegated items show in the header, and per phase once the plan has two phases and a delegated item; a line names an active phase (the first with an open item) whose open items all are delegated.
-export function render(plan: Plan, wording: ToolWording, delegation: (task: Task) => string, isDelegated: (task: Task) => boolean, order: readonly string[] = []): string {
+// Whether an item is open and not parked on its PR's merge.
+const workable = (t: Task) => (t.status === "pending" || t.status === "in_progress" || t.status === "blocked") && !t.waiting;
+// One task's line of a plan view. `delegation`: as in `render`; `name`: the item as the line names it.
+export const planRow = (t: Task, delegation: (task: Task) => string, name = listedName(t)) =>
+	`${t.waiting ? MARK.completed : MARK[t.status]} ${name}${t.waiting && t.prUrl ? ` — ${prSuffix(t)}` : ""}${t.blocker ? ` — blocked: ${t.blocker.replace(/\r?\n/g, "\n    ")}` : ""}${t.holder ? ` — held by session ${t.holder}` : ""}${t.owner ? ` — owned by ${t.owner}` : ""}${delegation(t) || handedBackMark(t)}`;
+// The checklist lines below an item's row: how many steps are done, and the open ones of an item in progress that this session works itself, a
+// ticket's once (`listedTickets`). Six spaces keep them with their item (see `cutPlan`), so an item's row copied from the plan is still its name.
+export function stepRows(t: Task, plan: Plan, isDelegated: (task: Task) => boolean, listedTickets: Set<string>): string[] {
+	const steps = !plan.local && workable(t) ? t.steps : undefined;
+	if (!steps) return [];
+	const rows = [`      steps ${steps.filter(step => step.done).length}/${steps.length}`];
+	if (t.status !== "in_progress" || isDelegated(t) || t.holder || t.owner || (t.ticket && listedTickets.has(t.ticket))) return rows;
+	if (t.ticket) listedTickets.add(t.ticket);
+	const { listed, more } = openSteps(steps);
+	// No checkbox, which keeps a copy of them out of a host's own list.
+	return [...rows, ...listed.map(text => `      - ${text}`), ...more.map(text => `      ${text}`)];
+}
+export function planCount(tasks: Task[], isDelegated: (task: Task) => boolean): string {
+	const delegated = tasks.filter(isDelegated).length;
+	return `${tasks.filter(t => t.status === "completed" || t.waiting).length}/${tasks.length} done${delegated ? `, ${delegated} delegated` : ""}`;
+}
+// Whose plan it is; a plan no tasks are in yet and one Kata could not read have a line of their own, which is then the whole view.
+export const planOwner = (plan: Plan) => plan.local ? "Session-local plan (Kata is unreachable; it replays into Kata when Kata returns)" : plan.parent ? `Kata parent ${plan.parent}` : "Kata tickets (no parent issue)";
+export function planWithoutTasks(plan: Plan, wording: ToolWording): string | undefined {
 	if (plan.error) return `Kata state unavailable${plan.parent ? ` for ${plan.parent}` : ""}: ${plan.error}. ${wording.refresh}`;
 	if (!plan.parent && !plan.local && plan.tasks.length === 0) return `No todo plan. ${wording.plan}`;
 	if (plan.tasks.length === 0) return `Kata parent ${plan.parent}: no tasks.${plan.auto && wording.bind ? ` To plan under another issue, use ${wording.bind("<issue>")}.` : ""}`;
-	const count = (tasks: Task[]) => {
-		const delegated = tasks.filter(isDelegated).length;
-		return `${tasks.filter(t => t.status === "completed" || t.waiting).length}/${tasks.length} done${delegated ? `, ${delegated} delegated` : ""}`;
-	};
-	const lines = [`${plan.local ? "Session-local plan (Kata is unreachable; it replays into Kata when Kata returns)" : plan.parent ? `Kata parent ${plan.parent}` : "Kata tickets (no parent issue)"}: ${count(plan.tasks)}`];
+	return undefined;
+}
+
+// `delegation` returns the mark for a task its subagent holds (empty for any other); `isDelegated` says whether an open task is held by a subagent.
+// Counts of delegated items show in the header, and per phase once the plan has two phases and a delegated item; a line names an active phase (the first with an open item) whose open items all are delegated.
+export function render(plan: Plan, wording: ToolWording, delegation: (task: Task) => string, isDelegated: (task: Task) => boolean, order: readonly string[] = []): string {
+	const none = planWithoutTasks(plan, wording);
+	if (none) return none;
+	const count = (tasks: Task[]) => planCount(tasks, isDelegated);
+	const lines = [`${planOwner(plan)}: ${count(plan.tasks)}`];
 	const phases = phasesOf(plan.tasks, order);
 	const perPhase = phases.length > 1 && plan.tasks.some(isDelegated);
-	const open = (t: Task) => (t.status === "pending" || t.status === "in_progress" || t.status === "blocked") && !t.waiting;
-	const active = phases.find(p => p.tasks.some(open));
-	if (active && active.tasks.filter(open).every(isDelegated)) lines.push(`Active phase "${active.name}": a delegate holds every open item.`);
+	const active = phases.find(p => p.tasks.some(workable));
+	if (active && active.tasks.filter(workable).every(isDelegated)) lines.push(`Active phase "${active.name}": a delegate holds every open item.`);
 	const listedTickets = new Set<string>();
 	for (const phase of phases) {
 		lines.push(perPhase ? `${phase.name} (${count(phase.tasks)}):` : `${phase.name}:`);
-		for (const t of phase.tasks) {
-			const steps = !plan.local && open(t) ? t.steps : undefined;
-			lines.push(`  ${t.waiting ? MARK.completed : MARK[t.status]} ${listedName(t)}${t.waiting && t.prUrl ? ` — ${prSuffix(t)}` : ""}${t.blocker ? ` — blocked: ${t.blocker.replace(/\r?\n/g, "\n    ")}` : ""}${t.holder ? ` — held by session ${t.holder}` : ""}${t.owner ? ` — owned by ${t.owner}` : ""}${delegation(t) || handedBackMark(t)}`);
-			// A line of its own, so an item's row copied from the plan is still its name. Six spaces keep these lines with their item (see `cutPlan`).
-			if (steps) lines.push(`      steps ${steps.filter(step => step.done).length}/${steps.length}`);
-			if (!steps || t.status !== "in_progress" || isDelegated(t) || t.holder || t.owner || (t.ticket && listedTickets.has(t.ticket))) continue;
-			if (t.ticket) listedTickets.add(t.ticket);
-			const { listed, more } = openSteps(steps);
-			// No checkbox, which keeps a copy of them out of a host's own list.
-			lines.push(...listed.map(text => `      - ${text}`), ...more.map(text => `      ${text}`));
-		}
+		for (const t of phase.tasks) lines.push(`  ${planRow(t, delegation)}`, ...stepRows(t, plan, isDelegated, listedTickets));
 	}
 	return lines.join("\n");
 }

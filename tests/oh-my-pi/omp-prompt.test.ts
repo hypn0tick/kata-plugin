@@ -8,6 +8,8 @@ import { daemonUnavailable } from "../support/kata-errors";
 import { PR_URL } from "../support/open-pr";
 import type { TodoPhase } from "./omp-native-todo";
 
+// The plan section: the whole plan, or what changed in it since the model last read it.
+const PLAN = /Current plan|What changed in the current plan/;
 type Status = TodoPhase["tasks"][number]["status"];
 
 const { host, issue, kata, run } = v2Fixture();
@@ -24,9 +26,9 @@ test("plan updates leave the system prompt stable and are delivered from committ
   await app.init(["Implement fixture", "Verify fixture"]);
   await outside(app, [["Implement fixture", "pending"], ["Verify fixture", "pending"], ["Extra fixture", "pending"]]);
   const first = await prompt(app);
-  expect(first.message.content).toContain("Current plan");
+  expect(first.message.content).toMatch(PLAN);
   expect(first.message.attribution).toBe("agent");
-  expect(first.systemPrompt.join("\n")).not.toContain("Current plan");
+  expect(first.systemPrompt.join("\n")).not.toMatch(PLAN);
   expect(first.systemPrompt.join("\n")).toContain("mirrored into Kata");
   expect(first.systemPrompt.join("\n")).toContain("`kata comment <ref> --body-stdin <<'EOF'`");
   expect(first.systemPrompt.join("\n")).not.toContain("--body '");
@@ -37,12 +39,15 @@ test("plan updates leave the system prompt stable and are delivered from committ
   await outside(app, [["Implement fixture", "pending"], ["Verify fixture", "pending"], ["Extra fixture", "pending"], ["Later fixture", "pending"]]);
   const next = await prompt(app);
   expect(next.systemPrompt).toEqual(first.systemPrompt);
-  expect(next.message.content).toContain("Current plan");
+  expect(next.message.content).toMatch(PLAN);
   expect(next.message.content).not.toEqual(first.message.content);
   commit(app, next);
   expect((await prompt(app)).message).toBeUndefined();
   app.ctx.sessionManager.getBranch().push({ type: "compaction" });
-  expect((await prompt(app)).message.content).toEqual(next.message.content);
+  // The compaction took the plan from the model: the whole plan again.
+  const again = (await prompt(app)).message.content;
+  expect(again).toContain("Current plan (refs in parentheses)");
+  for (const item of ["Implement fixture", "Verify fixture", "Extra fixture", "Later fixture"]) expect(again).toContain(item);
   await app.event("session_shutdown");
 });
 
@@ -80,13 +85,13 @@ test("inbox updates and clearing are sent once, and branch changes replay them",
   const first = await prompt(app);
   expect(first.message.content).toContain("prompt-inbox-fixture");
   expect(first.message.content).toContain("second-inbox-fixture");
-  expect(first.message.content).not.toContain("Current plan");
+  expect(first.message.content).not.toMatch(PLAN);
   expect(first.systemPrompt.join("\n")).not.toContain("prompt-inbox-fixture");
   commit(app, first);
   expect((await prompt(app)).message).toBeUndefined();
   await outside(app, [["Inbox plan fixture", "pending"], ["Verify inbox fixture", "pending"], ["Extra inbox fixture", "pending"], ["Later inbox fixture", "pending"]]);
   const changedPlan = await prompt(app);
-  expect(changedPlan.message.content).toContain("Current plan");
+  expect(changedPlan.message.content).toMatch(PLAN);
   expect(changedPlan.message.content).not.toContain("prompt-inbox-fixture");
   commit(app, changedPlan);
   expect((await prompt(app)).message).toBeUndefined();
@@ -100,7 +105,7 @@ test("inbox updates and clearing are sent once, and branch changes replay them",
   await prompt(app);
   const cleared = await prompt(app);
   expect(cleared.message.content).toContain("inbox is now empty");
-  expect(cleared.message.content).not.toContain("Current plan");
+  expect(cleared.message.content).not.toMatch(PLAN);
   commit(app, cleared);
   expect((await prompt(app)).message).toBeUndefined();
   app.ctx.sessionManager.getBranch().pop();
@@ -180,12 +185,12 @@ test("reset boundary replays the plan and inbox once", async () => {
     const ref = await issue("reset request");
     await kata(["notify", ref, "--to", "v2-builder/r4-reset", "--message", "reset request", "--json"]);
     await prompt(app); const before = await prompt(app);
-    expect(before.message.content).toContain("Current plan");
+    expect(before.message.content).toMatch(PLAN);
     expect(before.message.content).toContain("reset request");
     commit(app, before);
     app.ctx.sessionManager.getBranch().push({ type: "reset_boundary" });
     const after = await prompt(app);
-    expect(after.message.content).toContain("Current plan");
+    expect(after.message.content).toMatch(PLAN);
     expect(after.message.content).toContain("reset request");
     commit(app, after);
     expect((await prompt(app)).message).toBeUndefined();
@@ -197,18 +202,19 @@ test("a session that started while Kata was down sends the plan with refs once K
   const app = host({ before: () => down ? daemonUnavailable() : undefined });
   await app.event("session_start");
   try {
-    expect((await prompt(app))?.message?.content ?? "").not.toContain("Current plan");
+    expect((await prompt(app))?.message?.content ?? "").not.toMatch(PLAN);
     down = false;
     const parent = await app.init(["Late plan item", "Verify late plan"]);
     expect(parent).toMatch(/#/);
     await outside(app, [["Late plan item", "pending"], ["Verify late plan", "pending"], ["Extra late item", "pending"]]);
+    app.ctx.sessionManager.getBranch().push({ type: "compaction" });
     const sent = await prompt(app);
     expect(sent.message.content).toContain("Current plan (refs in parentheses)");
     expect(sent.message.content).toMatch(/Late plan item \(\S+#\w+\)/);
     commit(app, sent);
     await outside(app, [["Late plan item", "pending"], ["Verify late plan", "pending"], ["Extra late item", "pending"], ["Later item", "pending"]]);
     const next = await prompt(app);
-    expect(next.message.content).toContain("Current plan");
+    expect(next.message.content).toMatch(PLAN);
     expect(next.message.content).not.toEqual(sent.message.content);
   } finally { await app.event("session_shutdown"); }
 });
@@ -219,13 +225,16 @@ test("a session that started while Kata was down sends a plan of only ticket ite
   const app = host({ before: () => down ? daemonUnavailable() : undefined });
   await app.event("session_start");
   try {
-    expect((await prompt(app))?.message?.content ?? "").not.toContain("Current plan");
+    expect((await prompt(app))?.message?.content ?? "").not.toMatch(PLAN);
     down = false;
-    await app.init([`v2test#${ticket}: Ticket only plan item`]);
+    // The result that saved the list carries the whole plan; the prompt after a later change carries what changed.
+    const saved = JSON.stringify((await app.call({ op: "init", items: [`v2test#${ticket}: Ticket only plan item`] })).content);
+    expect(saved).toContain("Current plan (refs in parentheses)");
+    expect(saved).toContain(`v2test#${ticket}`);
     await outside(app, [[`v2test#${ticket}: Ticket only plan item`, "pending"], ["Extra ticket plan item", "pending"]]);
     const sent = await prompt(app);
-    expect(sent.message.content).toContain("Current plan (refs in parentheses)");
-    expect(sent.message.content).toContain(`v2test#${ticket}`);
+    expect(sent.message.content).toContain("What changed in the current plan");
+    expect(sent.message.content).toContain("Extra ticket plan item");
   } finally { await app.event("session_shutdown"); }
 });
 
@@ -233,16 +242,17 @@ test("a resumed plan of only ticket items is not sent from saved statuses while 
   const ticket = await issue("Resumed ticket only plan");
   const a = host(); await a.event("session_start");
   await a.init([`v2test#${ticket}: Resumed ticket item`]);
-  const entries = structuredClone(a.ctx.sessionManager.getBranch());
+  // A session an earlier plugin saved: it kept no record of what a result told.
+  const entries = structuredClone(a.ctx.sessionManager.getBranch()).filter((entry: { customType?: string }) => entry.customType !== "kata-prompt");
   await a.event("session_shutdown");
 
   let down = true;
   const resumed = host({ sid: a.sid, entries, before: () => down ? daemonUnavailable() : undefined });
   await resumed.event("session_start");
   try {
-    expect((await prompt(resumed))?.message?.content ?? "").not.toContain("Current plan");
+    expect((await prompt(resumed))?.message?.content ?? "").not.toMatch(PLAN);
     await resumed.event("session_stop", { signal: undefined });
-    expect((await prompt(resumed))?.message?.content ?? "").not.toContain("Current plan");
+    expect((await prompt(resumed))?.message?.content ?? "").not.toMatch(PLAN);
     down = false;
     await resumed.event("session_stop", { signal: undefined });
     const sent = await prompt(resumed);
@@ -277,13 +287,18 @@ test("omp's system prompt carries the merged-only rule and the work.pr_url instr
   expect(text).toContain("follows the contract");
 });
 
-test("omp's prompt shows a reordered todo list in its new order", async () => {
+test("omp's prompt says a reordered todo list's new order, and shows the whole list in it", async () => {
   const app = host(); await app.event("session_start"); await app.contractReady;
-  await app.init(["Backup fixture", "Deploy fixture"]);
-  await outside(app, [["Deploy fixture", "pending"], ["Backup fixture", "pending"]]);
-  const text: string = (await prompt(app)).message.content;
-  expect(text.indexOf("Deploy fixture")).toBeGreaterThan(-1);
-  expect(text.indexOf("Deploy fixture")).toBeLessThan(text.indexOf("Backup fixture"));
+  await app.init(["Backup fixture", "Deploy fixture", "Verify fixture"]);
+  const order: [string, Status][] = [["Verify fixture", "pending"], ["Deploy fixture", "pending"], ["Backup fixture", "pending"]];
+  await outside(app, order);
+  const changed: string = (await prompt(app)).message.content;
+  app.ctx.sessionManager.getBranch().push({ type: "compaction" });
+  const whole: string = (await prompt(app)).message.content;
+  const refs = order.map(([title]) => new RegExp(`${title} \\((\\S+)\\)`).exec(whole)![1]!);
+  expect(changed).toContain(refs.join(", "));
+  const places = order.map(([title]) => whole.indexOf(title));
+  expect(places).toEqual([...places].sort((a, b) => a - b));
   await app.event("session_shutdown");
 });
 

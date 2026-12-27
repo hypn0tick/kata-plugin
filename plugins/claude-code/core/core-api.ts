@@ -16,6 +16,7 @@ import type { Status } from "./status";
 import type { InterruptedUpdate, NativePhase, NativeRename } from "./native-mirror";
 import type { TicketCompletion } from "./autocomplete";
 import type { Ledger } from "./session-ledger";
+import type { PlanOutline } from "./plan-outline";
 
 // `settled`: the lead's Kata step (the bind) is over, so no later call retries it. False until the bind has asked Kata, and while a Kata that could not be reached for the plan parent leaves the step pending (`parentReady` still owes it); a hub outage on the plan parent keeps the step pending, and the step ends as down (settled) only when no parent is stored or given and the probe fails on any outage.
 export type Lead = { parent?: string; workspace: string; label?: string; settled?: boolean; restoring?: boolean };
@@ -43,8 +44,9 @@ export interface TodoResult { text: string; body: string; told: string[]; notice
 // What a prompt gets from the core, as text: the host formats each section for its prompt.
 // inbox is omitted when unknown or not requested, empty when known empty or disabled, otherwise rendered trusted inbox text.
 // plan (a host with its own todo tracker): omitted while the session's plan is not known yet (a rebind still running, Kata unreachable), empty when known empty.
+// outline (with a plan that is not empty): the same plan as a host tells it that keeps what the model read of it: the open items once, then what changed.
 // contractStub: the contract section is the failure stub, not Kata's contract.
-export type PromptSections = { contract?: string; inbox?: string; /** The address `inbox` is of; `""`: the session reads none. */ inboxAt?: string; /** The live inbox delivered requests to the session that its section leaves out: they still stand. */ inboxTold?: true; todo?: string; assignment?: string; todoRules?: string; plan?: string; contractStub?: true };
+export type PromptSections = { contract?: string; inbox?: string; /** The address `inbox` is of; `""`: the session reads none. */ inboxAt?: string; /** The live inbox delivered requests to the session that its section leaves out: they still stand. */ inboxTold?: true; todo?: string; assignment?: string; todoRules?: string; plan?: string; outline?: PlanOutline; contractStub?: true };
 
 export interface StartOptions {
 	// Host work (a delegate's assignment retry) the first context read waits for. Only a delegate's start (a context that is not main) takes it.
@@ -208,7 +210,7 @@ export interface TodoApi {
 		recover(ctx: HostContext, wait: number): Promise<{ line?: string; mark(): void; hold(): void }>;
 	};
 	mirrorFailed(ctx: HostContext, phases: NativePhase[]): void;
-	result(ctx: HostContext, phases: NativePhase[], options?: { applies?: boolean; plan?: boolean; read?: string; deferTold?: boolean }): Promise<{ notice?: string; plan?: string; ack?: () => void }>;
+	result(ctx: HostContext, phases: NativePhase[], options?: { applies?: boolean; plan?: boolean; deferTold?: boolean }): Promise<{ notice?: string; plan?: string; outline?: PlanOutline; ack?: () => void }>;
 	// `force`: the model's own view of the plan retries a held Kata step at once, inside a hub outage's backoff; a host's per-prompt read leaves it.
 	view(ctx: HostContext, options?: { force?: boolean }): Promise<string>;
 	// The web page of the plan item with this ref as the daemon last printed it, for a terminal link drawn now. Never saved: the address changes between runs.

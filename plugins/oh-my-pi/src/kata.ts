@@ -28,7 +28,7 @@ import { loadPluginSettings, NAMESPACE, resolveSettings, type StoredSettings } f
 import { kataCommand, MAIN_ONLY, PICK_KATA_BACKEND } from "../core/session-status";
 import { effortEnabled, selectedBackend, watchBackend } from "./backend-setting";
 import { promptReplay } from "./prompt-replay";
-import { guardedCall, nativeChange } from "./todo-call";
+import { byText, guardedCall, nativeChange, shortList } from "./todo-call";
 import * as bus from "./worker-bus";
 import type { DelegateOutcome } from "../core/delegate-record";
 
@@ -448,7 +448,12 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 		if (await kataBackend() !== BACKEND_ID) return;
 		// omp asks a backend's `apply` about the main session's calls only; a tracked delegate's call is guarded here, and the guard waits for
 		// the delegate's queued next use, inside its own time bound.
-		if (main(ctx) || !agent?.offersTodo) return;
+		if (main(ctx)) {
+			// The plan names each item by its ref, and omp's tool knows an item by its text alone.
+			const refs = core.todo.reminder(ctx)?.refs, input = refs && byText(event.input, refs);
+			return input ? { input } : undefined;
+		}
+		if (!agent?.offersTodo) return;
 		if (!guardedCall(event.input)) return;
 		const todo = core.delegate(agent.id).todo;
 		const held = await todo.listed(ctx, nextUseOf(ctx));
@@ -627,7 +632,7 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 		if (kindOf(ctx) === "sub") core.mcp.learn(event.toolName, toolResultOf(event), { ctx, delegate: core.delegates.agentOf(ctx)?.id ?? ctx.agent.id });
 		await core.tools.result(ctx, toolResultOf(event));
 		// The Kata lines for a todo call: what the mirror did for the tasks it dropped or removed, which the model cannot otherwise see.
-		let kataText: string | undefined, planText: string | undefined;
+		let kataText: string | undefined, planText: string | undefined, own: any[] = event.content ?? [];
 		// A delegate's todo list is not mirrored by omp (backends are main-session only), so its result carries the list here.
 		if (captured && kindOf(ctx) === "sub" && await kataBackend() === BACKEND_ID) {
 			await recordOf(ctx);
@@ -637,9 +642,14 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 				kataText = (await core.delegate(agent.id).todo.result(ctx, event.details.phases, { applies: true })).notice;
 			}
 		} else if (captured && main(ctx) && await kataBackend() === BACKEND_ID) {
-			// The plan goes out with the list once a pass covering it took the whole list, unless the model already read that text: it then holds the plan and the next prompt skips it.
-			({ notice: kataText, plan: planText } = await core.todo.result(captured, event.details.phases, { plan: true, read: replay.planRead(captured) }));
-			if (planText) replay.planShown(ctx, planText, event.toolCallId);
+			// The plan, or what changed in it, goes out with the list once a pass covering it took the whole list; the next prompt then does not tell it again.
+			const { notice, outline } = await core.todo.result(captured, event.details.phases, { plan: true });
+			kataText = notice;
+			// Only into the session the call was made in: a switch may have come between.
+			if (sessionId(ctx) === sessionId(captured)) {
+				planText = outline && replay.planResult(ctx, outline, event.toolCallId);
+				if (planText || replay.holdsPlan(ctx)) own = shortList(event.content, event.details.phases);
+			}
 		} else if (viewed && main(ctx) && await kataBackend() === BACKEND_ID) {
 			// A view takes no mirror pass or plan: it carries the owed one-time lines (a finding, an untracked delegate, a queued line) and uses them up.
 			kataText = await core.todo.view(viewed, { force: true }) || undefined;
@@ -651,7 +661,7 @@ export default function ompKata(pi: any, runtime = { execKata, spawnDetached }) 
 		// A claim the plan keeps its parent against is told with the claim's own result, before the next plan write; the todo call's own result carries the todo lines instead.
 		const kept = event.toolName !== TODO && event.toolName !== "task" && main(ctx) ? await core.tools.keptClaim(ctx) : undefined;
 		const spawned = call && await kataBackend() === BACKEND_ID ? spawnResult(call, event) : undefined;
-		const content = kataText || planText || kept || note.length || spawned ? [...event.content ?? [], ...kataText ? [{ type: "text", text: kataText }] : [], ...planText ? [{ type: "text", text: planText }] : [], ...kept ? [{ type: "text", text: kept }] : [], ...note, ...spawned ? [{ type: "text", text: spawned }] : []] : event.content;
+		const content = kataText || planText || kept || note.length || spawned || own !== event.content ? [...own, ...kataText ? [{ type: "text", text: kataText }] : [], ...planText ? [{ type: "text", text: planText }] : [], ...kept ? [{ type: "text", text: kept }] : [], ...note, ...spawned ? [{ type: "text", text: spawned }] : []] : event.content;
 		// The main session gets its requests from the host (live aside, or tern-kata's own delivery), so only a delegate checks here.
 		if (main(ctx) || event.toolName === "task" || event.parentToolCallId) return content !== event.content ? { content } : undefined;
 		const notice = core.tools.inbox(ctx);

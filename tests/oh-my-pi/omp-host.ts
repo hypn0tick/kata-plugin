@@ -252,6 +252,7 @@ export function ompHost(options: OmpHostOptions) {
     // A `tool_call` handler that returns `{ block, reason }` refuses the call: it never runs and omp reports no result for it.
     const blocked = verdict ?? await fire("tool_call", { type: "tool_call", toolName: "todo", toolCallId: callId, input: params }, context);
     if (blocked?.block) return { content: [{ type: "text", text: blocked.reason ?? "Blocked" }], isError: true, details: {} };
+    if (blocked && "input" in blocked) params = (blocked as { input: unknown }).input;
     const previous = listOf(context);
     const outcome = executeTodo(previous, params, context.sessionManager.getSessionFile?.() ? "session" : "memory");
     let result = outcome.result;

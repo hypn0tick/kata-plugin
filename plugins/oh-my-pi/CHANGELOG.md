@@ -16,6 +16,9 @@ All notable changes to `@dangerboi/kata-omp` are listed here. The format follows
 
 #### Plans
 
+- The model is told the plan's open items once, with a count of the closed ones for each phase, and after that only what changed: in a prompt, and in a `todo` result. Before, the whole plan went to it again at nearly every prompt. The whole plan comes again after a compaction or `/clear`, on a branch without it, and when the changes have added up to its size. Nothing already sent is changed. The session file keeps no second copy of the plan's text. A session saved by an earlier version is told its plan once and goes on from there.
+- A `todo` result no longer repeats omp's whole list to the model once it holds the plan; it says the counts and the item in progress. omp draws its list as before.
+- omp's `todo` takes an item's Kata ref in place of its text (`start`, `done`, `drop`, `rm`).
 - Plan tasks and the automatic parent have an owner from the moment they are made, not only once they start, so `kata next --claim` (Kata 0.29.0) and `kata ready --unowned` offer them to nobody else. Thanks to @salmonumbrella ([#876](https://github.com/Dangerboi/kata-plugin/issues/876)).
   - A plan task made by an earlier version gets its owner when it starts.
   - A session of another actor cannot start a pending task, just as it cannot take a started one. Sessions and subagents of the same actor still can, once no other session holds it.

@@ -88,3 +88,50 @@ export function nativeChange(list: NativePhase[], plan: readonly string[], input
 		})), ...extra(status)],
 	};
 }
+
+// The ops whose `task` or `items` name items of the list.
+const NAMING: readonly string[] = ["start", "done", "drop", "rm"];
+/**
+ * The call with each Kata ref it names an item by (`proj#ab12`, `#ab12`, `ab12`, or the plan's `<text> (<ref>)`) put as the item's text, which is all omp's tool knows; undefined when
+ * nothing changes. `refs`: each item's ref by its text. A ref several items share (a ticket's) names none of them.
+ */
+export function byText(input: unknown, refs: ReadonlyMap<string, string | undefined>): Record<string, unknown> | undefined {
+	if (!input || typeof input !== "object" || !NAMING.includes(String((input as Call).op))) return undefined;
+	const call = input as Call, texts = new Map<string, string | null>();
+	const add = (name: string, content: string) => texts.set(name, texts.has(name) && texts.get(name) !== content ? null : content);
+	for (const [content, ref] of refs) {
+		if (!ref) continue;
+		const id = ref.slice(ref.lastIndexOf("#") + 1);
+		for (const name of [ref, `#${id}`, id]) add(name.toLowerCase(), content);
+		add(`${content} (${ref})`, content);
+	}
+	const textOf = (name: string): string | undefined => refs.has(name) ? undefined : texts.get(name) ?? texts.get(name.trim().replace(/^(["'`])(.*)\1$/, "$2").toLowerCase()) ?? undefined;
+	let found = false;
+	const named = (value: unknown): unknown => {
+		if (Array.isArray(value)) return value.flatMap(named);
+		if (typeof value !== "string") return value;
+		const one = textOf(value);
+		if (one !== undefined) { found = true; return one; }
+		// Several refs in one text, as omp reads several items in it.
+		const parts = refs.has(value) ? [] : value.split(/[\s,;]+/).filter(Boolean), all = parts.map(textOf);
+		if (parts.length < 2 || all.includes(undefined)) return value;
+		found = true;
+		return all;
+	};
+	const task = named(call.task), items = named(call.items);
+	return found ? { ...call, ...(call.task === undefined ? {} : { task }), ...(call.items === undefined ? {} : { items }) } : undefined;
+}
+
+/**
+ * omp's answer to a todo call without the list it repeats in it: the plan the model holds has the items. omp draws its list from the result's `details`, which stay as they are.
+ * An answer of another form is left as it is.
+ */
+export function shortList(content: any[], phases: readonly NativePhase[]): any[] {
+	const at = content.findIndex(part => part?.type === "text" && /^Remaining items(:| \()/.test(part.text));
+	const tasks = phases.flatMap(phase => phase.tasks);
+	if (at < 0 || !tasks.length) return content;
+	const open = tasks.filter(task => task.status === "pending" || task.status === "in_progress"), active = open.find(task => task.status === "in_progress");
+	const name = active && (active.content.length > 90 ? `${active.content.slice(0, 90).trimEnd()}…` : active.content);
+	const text = `Todo list saved: ${tasks.length - open.length}/${tasks.length} done, ${open.length} open.${name ? ` In progress: ${name}` : ""}`;
+	return content.map((part, i) => i === at ? { ...part, text } : part);
+}

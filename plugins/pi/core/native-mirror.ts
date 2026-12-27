@@ -17,6 +17,7 @@ import { hasRef, projectOf, qualify, sameRef, itemTicket, type Reading, isQualif
 import { branchSnapshot, finishedWritten, onBranch, snapshotEntry, type Snapshot } from "./saved-state";
 import { autoParentCloses } from "./settlement";
 import type { Delegates } from "./delegates";
+import type { PlanOutline } from "./plan-outline";
 import { planGapLine, completedUnclosedFlag, droppedInListMessage, mirrorLabelFailedLine, mirrorOutageLine, mirrorRefusedLine, mirrorStartFailedLine, mirrorStatusFailedLine, mirrorStaysLine, parkedComment, removedFromListMessage, ticketItemDoneEarlierNote, ticketItemDoneNote, stayedOpenLine, leftHeldLine, closeFirstLine, closeTicketFirstLine, delegatedDoneLine, delegatedTicketLine, heldRefusalLine, heldLeftOutLine, somebodyElseLine, OWN_TITLE_ADVICE, listedTwiceLine, listLeavesOutLine, listLeavesOutUnlistedLine, newItemDoneLine, leftItemDoneLine, ticketNotWritableLine, REFS_PENDING, todoNoticeLine, type ClaimWhy, type ToolAdvice, type ToolWording, type TodoNotice, noIssueDoneLine, completedWhileDownLine, LIST_NOT_RECORDED, retitledDoneLine, deletedItemLine, delegatedKeepLine, reservedLine, movedDoneLine, renamedInKataLine, sameIssueLine } from "./wording";
 
 export type NativeStatus = "pending" | "in_progress" | "completed" | "abandoned";
@@ -255,6 +256,7 @@ interface NativeMirrorEngine {
 	forkSource(ctx: HostContext): string | undefined;
 	owedNotices(ctx: HostContext, budget?: number, acks?: Array<() => void>, sent?: ReadonlyMap<string, NativeStatus>): Promise<{ delegate: TodoNotice[]; lead: string[] }>;
 	nativePlanSection(ctx: HostContext): string | undefined;
+	nativeOutline(): PlanOutline;
 	namedParentDue(ctx: HostContext, open: boolean, on?: Memory): unknown;
 	namedParentNotices(job: Job, ctx: HostContext, on?: Memory): Promise<TodoNotice[]>;
 	// The host sends its whole list without naming the change (see `CoreOptions`).
@@ -273,7 +275,7 @@ const nothingFollowed = (): Followed => ({ renamed: new Map(), away: new Map(), 
 
 export function createNativeMirror(e: NativeMirrorEngine) {
 	const { state, memory, currentId, currentCtx, namespace, wording, listName, advice, kata, debug, main, serial, bounded, now, persist, uiOf, wentDown, probe, isLeadCall, delegates,
-		leads, delegatedTask, closing, holdLinks, movePhases, followList, lastPhase, unassigned, entryRefusal, forkSource, owedNotices, nativePlanSection, namedParentDue, namedParentNotices, claimWhy, claimNotice, hintedRef, saveSoon, issues, plan, readingOf, ticketOf, readItems } = e;
+		leads, delegatedTask, closing, holdLinks, movePhases, followList, lastPhase, unassigned, entryRefusal, forkSource, owedNotices, nativePlanSection, nativeOutline, namedParentDue, namedParentNotices, claimWhy, claimNotice, hintedRef, saveSoon, issues, plan, readingOf, ticketOf, readItems } = e;
 	const { owned, work, markReview, flagForReview } = issues;
 	const { settleTicket, note, noteKey, flagKey, unflag, inPlan, apply, transition, load, enterPlan, replayLocal, reopenParent, markAutomaticParent, ensureParent, parentSources, localTask } = plan;
 	const parentKeys = sessionParentKeys(namespace);
@@ -599,9 +601,9 @@ export function createNativeMirror(e: NativeMirrorEngine) {
 	// `plan` (a lead's omp list, whose own mirror omp queues without holding the result) also asks for the plan section: it is `plan` of the answer
 	// when a mirror pass covering this list (the same list, or a newer one) took the whole of it, so a host that records it as sent need not send it again.
 	// The result waits for that pass in the same wait and never starts one: it returns at once when a pass has covered the list already (omp sends no
-	// replace for an unchanged list). `read` is the plan the model last read, from a result or a prompt: the section is left out when it is the same text.
+	// replace for an unchanged list). `outline` is that plan for a host that tells only what changed.
 	// A wait that ran out leaves the plan out, and the stall rule above applies to the results that follow; a result that did not wait never sets it.
-	async function todoResult(ctx: HostContext, phases: NativePhase[], { applies = false, plan: wantsPlan = false, read, deferTold = false }: { applies?: boolean; plan?: boolean; read?: string; deferTold?: boolean } = {}): Promise<{ notice?: string; plan?: string; ack?: () => void }> {
+	async function todoResult(ctx: HostContext, phases: NativePhase[], { applies = false, plan: wantsPlan = false, read, deferTold = false }: { applies?: boolean; plan?: boolean; read?: string; deferTold?: boolean } = {}): Promise<{ notice?: string; plan?: string; outline?: PlanOutline; ack?: () => void }> {
 		let deadline = now() - applyStalledAt < LIMITS.todoApplyMs ? 0 : now() + LIMITS.todoApplyMs;
 		const left = () => Math.max(0, deadline - now());
 		const session = sid(ctx) ?? "", listKey = listDigest(phases), since = lists.mark(), boundAtStart = currentId();
@@ -696,7 +698,7 @@ export function createNativeMirror(e: NativeMirrorEngine) {
 		const unassigned = took === undefined && nativeItems(phases).some(item => nativeOpen(item.status) && !ticketOf(NO_JOB, item.content) && !state.native.prev.has(item.content) && !listedTasks().some(t => t.content === item.content));
 		const notice = joined([...lines, ...unrecorded(), ...unassigned ? [REFS_PENDING] : []]);
 		const section = took ? nativePlanSection(ctx) || undefined : undefined;
-		return { notice, ...section !== undefined && section !== read && { plan: section }, ...ack && { ack } };
+		return { notice, ...section !== undefined && section !== read && { plan: section, outline: nativeOutline() }, ...ack && { ack } };
 	}
 	// Whether the map of listed titles to issues is the plan's: of its parent, also one a `kata move` renamed.
 	function mapped(): boolean {
